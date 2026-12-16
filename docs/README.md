@@ -2,7 +2,7 @@
 
 用途：从当前源码理解产品全貌与关键实现，并为持续迭代提供可追溯知识。适用读者：产品、架构、全栈、Agent开发者及AI Coding。
 
-本套文档基于 **2026-10-14当前工作区（HEAD ce5dbfb，含已有未提交修改）**，只描述已落地实现。未恢复旧文档，未修改业务代码或配置。事实等级与分析基线见[ANALYSIS_PROGRESS](ANALYSIS_PROGRESS.md)。
+最初的逆向分析基线为 2026-10-14 的工作区。2026-12-16 更新 [Worker 接入 AgentScope](guides/agent-scope.md) 至 SDK 0.3.0 极简接入（`wrapOpenAI` + 内置脱敏 + 本地打包说明）。各阶段证据见[分析进度](ANALYSIS_PROGRESS.md)。
 
 ## 项目总体理解
 

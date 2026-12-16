@@ -11,6 +11,7 @@
 | [开发环境与代码导航](development.md) | 三应用与依赖为什么都要准备；账号、改密、重置、会话删除如何运行 |
 | [Generation生命周期](generation-lifecycle.md) | 202如何到Worker；幂等、容量、writer、心跳、超时、取消、完成事务各起什么作用 |
 | [Agent Loop](agent-loop.md) | 模型具体看到什么；tool碎片如何组装；展示、结论、finish和错误修正如何决策 |
+| [AgentScope 接入](agent-scope.md) | 如何准备 SDK 0.3.0 本地包、用 wrapOpenAI 极简接入与启停 Worker 追踪 |
 | [SQL与Artifact](sql-and-artifacts.md) | 查询怎样授权/校验/执行/脱敏；同份结果如何变成模型输入、存储证据、表格和图表 |
 | [上下文与状态](context-and-state.md) | 追问怎样继承条件；版本、任务、Memory引用、预算和证据适用性怎样变化 |
 | [分析状态与草稿提交机制](analysis-state-and-draft.md) | 正式状态和草稿为何分离；表结构、版本、事务提交和串行约束如何实现 |

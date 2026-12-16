@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { Worker } from 'bullmq';
+import { shutdown as shutdownAgentScope } from '@agent-scope/sdk';
 import { ChatService } from './chat.service';
 import { GENERATION_QUEUE_NAME, parseGenerationJob, type GenerationJob } from '@gist/contracts';
 import { workerConfig } from '@gist/config';
@@ -31,6 +32,10 @@ export class GenerationWorkerService implements OnApplicationBootstrap, OnApplic
         });
     }
     async onApplicationShutdown() {
-        await this.worker?.close();
+        try {
+            await this.worker?.close();
+        } finally {
+            await shutdownAgentScope();
+        }
     }
 }

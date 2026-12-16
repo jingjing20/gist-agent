@@ -1,6 +1,7 @@
 import { loadWorkspaceEnv } from '@gist/config';
 import OpenAI from 'openai';
 import { wrapOpenAI } from 'langsmith/wrappers';
+import { wrapOpenAI as wrapAgentScopeOpenAI } from '@agent-scope/sdk';
 
 export class LlmClient {
     private readonly client: OpenAI;
@@ -10,11 +11,13 @@ export class LlmClient {
     constructor() {
         loadWorkspaceEnv();
         const baseURL = process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1';
-        this.client = wrapOpenAI(
-            new OpenAI({
-                apiKey: process.env.OPENAI_API_KEY,
-                baseURL,
-            })
+        this.client = wrapAgentScopeOpenAI(
+            wrapOpenAI(
+                new OpenAI({
+                    apiKey: process.env.OPENAI_API_KEY,
+                    baseURL,
+                })
+            )
         );
         this.model = process.env.OPENAI_MODEL || 'gpt-4o';
         const thinkingControl = process.env.LLM_THINKING_CONTROL || 'auto';

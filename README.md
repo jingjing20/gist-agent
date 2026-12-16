@@ -23,6 +23,8 @@
 
 ### 1. 安装与配置
 
+> 本地 Worker 已接入 AgentScope。首次安装前请按[接入说明](docs/guides/agent-scope.md)准备 SDK 包，联调使用 Node.js 24。
+
 ```bash
 pnpm install
 cp .env.example .env

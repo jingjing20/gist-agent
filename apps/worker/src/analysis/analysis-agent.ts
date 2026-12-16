@@ -1,4 +1,5 @@
 import type OpenAI from 'openai';
+import { observeTool, recordEvent } from '@agent-scope/sdk';
 import type { AnalysisOutcome } from '@gist/contracts';
 import { GenerationExecutionError } from '../chat/generation-errors';
 import { estimateMessagesTokens, estimateTokens } from '../chat/token-estimator';
@@ -293,7 +294,15 @@ export class AnalysisAgent {
                         if (activity) options.onEvent({ type: 'analysis_activity', activity });
                         let output;
                         try {
-                            output = await tool.execute(parsed, context);
+                            output = await observeTool(
+                                tool.name,
+                                async () => {
+                                    const res = await tool.execute(parsed, context);
+                                    if (res.succeeded === false) recordEvent('tool.business_failed', 'TOOL_RESULT_FAILED');
+                                    return res;
+                                },
+                                { input: { toolCallId: call.id, arguments: parsed } }
+                            );
                         } catch (error) {
                             removeActivity();
                             await check();
@@ -341,6 +350,7 @@ export class AnalysisAgent {
                         }
                         throw error;
                     }
+                    recordEvent('tool.validation_failed', 'INVALID_TOOL_ARGUMENTS');
                     reportFailure(error instanceof Error ? error.message : '工具参数不合法');
                     needsCorrection = true;
                     final = undefined;

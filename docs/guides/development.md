@@ -30,6 +30,8 @@ Dockerfile和根README采用Node22、pnpm9.15.9；根package.json没有engines/p
 
 开发者可运行：
 
+> 本地 Worker 已接入 AgentScope。首次安装前请按[接入说明](agent-scope.md)准备 SDK 包，联调使用 Node.js 24。
+
 ```bash
 pnpm install --frozen-lockfile
 pnpm --filter @gist/config --filter @gist/contracts --filter @gist/database --filter @gist/llm build

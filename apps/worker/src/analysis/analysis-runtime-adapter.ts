@@ -15,7 +15,8 @@ import type { GenerationIdentity, GenerationExecutionMetrics } from '../chat/gen
 import { requireNonEmptyString, type SSEEmitter, type SSEEvent, type ToolContext, type Tool } from '../chat/tools/base-tool';
 import { GenerationExecutionError } from '../chat/generation-errors';
 import { resolveModelCapability } from '../chat/model-capabilities';
-import { AnalysisAgent } from './analysis-agent';
+import { observeAgent, updateActiveSpan } from '@agent-scope/sdk';
+import { AnalysisAgent, type AnalysisRunOptions } from './analysis-agent';
 import { record } from './tool-arguments';
 import { buildAnalysisPrompt, buildAnalysisData, ANALYSIS_PROMPT_METADATA } from './analysis-prompt';
 import { ProposeMemoryTool } from './propose-memory-tool';
@@ -63,10 +64,15 @@ export class AnalysisRuntimeAdapter {
                 throw e;
             }
         };
+        let visibleAnswer = '';
         const emit = (event: SSEEvent) => {
             if (event.type === 'table' && !event.display) return;
             if (signal.aborted) throw signal.reason ?? new GenerationExecutionError('CANCELLED', '已取消');
             input.emitter.send(event);
+            if (event.type === 'text_chunk' && typeof event.content === 'string') {
+                visibleAnswer += event.content;
+                updateActiveSpan({ output: { answer: visibleAnswer } });
+            }
             if (event.type === 'text_chunk') {
                 const last = input.blocks.at(-1);
                 if (last?.type === 'text' && !last.analysis) last.content = String(last.content || '') + String(event.content || '');
@@ -229,7 +235,7 @@ export class AnalysisRuntimeAdapter {
                 return { succeeded: true, blocks: [event], toolResult: JSON.stringify({ displayed: true, queryArtifactId: id, isLimited: artifact.isLimited }) };
             },
         };
-        const outcome = await new AnalysisAgent().run({
+        const options: AnalysisRunOptions = {
             messages,
             turnMessages: input.turnMessages,
             tools: [
@@ -242,7 +248,11 @@ export class AnalysisRuntimeAdapter {
             context,
             metrics: input.metrics,
             capability: resolveModelCapability(),
-            stream: (history, tools) => this.llm.streamWithTools(history, tools, { signal, reasoningEnabled: this.llm.isReasoningActive(g.reasoningEnabled) }),
+            stream: (history, tools) =>
+                this.llm.streamWithTools(history, tools, {
+                    signal,
+                    reasoningEnabled: this.llm.isReasoningActive(g.reasoningEnabled),
+                }),
             onEvent: emit,
             checkpoint: input.checkpoint,
             onFirstDelta: input.onFirstDelta,
@@ -332,7 +342,20 @@ export class AnalysisRuntimeAdapter {
                 reports.push(report);
                 await states.report(g, report);
             },
-        });
+        };
+        const outcome = await observeAgent(
+            'gist-agent.analysis',
+            async () => {
+                const res = await new AnalysisAgent().run(options);
+                updateActiveSpan({ output: { answer: visibleAnswer, status: res.status, reason: res.reason } });
+                return res;
+            },
+            {
+                input: { question: input.message },
+                sessionId: String(g.conversationId),
+                metadata: { generationId: String(g.id), datasourceId: String(g.datasourceId) },
+            }
+        );
         await access();
         const finalState = {
             ...session.state,

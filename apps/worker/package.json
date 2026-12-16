@@ -9,6 +9,7 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
+    "@agent-scope/sdk": "file:vendor/agent-scope-sdk-0.3.0.tgz",
     "@gist/config": "workspace:*",
     "@gist/contracts": "workspace:*",
     "@gist/database": "workspace:*",

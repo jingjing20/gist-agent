@@ -2,7 +2,11 @@
 
 用途：保存代码分析证据、覆盖范围及恢复入口。读者：维护者和后续 AI Coding 会话。
 
-## 基线与边界
+## 2026-12-16 · Worker 极简接入 AgentScope（SDK 0.3.0）
+
+基于 main 的 `77ef1fa` 接入 [AgentScope 采集与联调](guides/agent-scope.md)。已升级至 `@agent-scope/sdk@0.3.0`（CommonJS + ESM 双模、0 运行时依赖），使用 `wrapOpenAI`、`observeAgent`、`observeTool`、`updateActiveSpan` 与内置默认脱敏/智能截断替换旧版胶水代码，删除了 `analysis-tracing.ts` 与 `analysis-content.ts` 并恢复 `apps/worker` 的 CommonJS 编译配置。Worker 构建、类型检查、10 项离线接入测试与本地真实对话联调通过。SDK 未发布，新克隆安装前需按接入指南生成本地包。
+
+## 初次逆向分析的基线与边界
 
 - 分析日期：2026-10-14；基线提交：`ce5dbfb`，**以当前含未提交修改的工作区为准**，不是该提交的纯净版本。
 - 启动前已检查 Git 状态：业务代码、配置、旧文档删除均为已有变更；仅新建 `docs/` 文档，不恢复已删除文档。
