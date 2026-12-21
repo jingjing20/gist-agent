@@ -1,5 +1,6 @@
 import type OpenAI from 'openai';
 import { observeTool, recordEvent } from '@agent-scope/sdk';
+import { observeLangfuseTool } from '@gist/llm';
 import type { AnalysisOutcome } from '@gist/contracts';
 import { GenerationExecutionError } from '../chat/generation-errors';
 import { estimateMessagesTokens, estimateTokens } from '../chat/token-estimator';
@@ -294,14 +295,28 @@ export class AnalysisAgent {
                         if (activity) options.onEvent({ type: 'analysis_activity', activity });
                         let output;
                         try {
-                            output = await observeTool(
+                            output = await observeLangfuseTool(
                                 tool.name,
-                                async () => {
-                                    const res = await tool.execute(parsed, context);
-                                    if (res.succeeded === false) recordEvent('tool.business_failed', 'TOOL_RESULT_FAILED');
-                                    return res;
-                                },
-                                { input: { toolCallId: call.id, arguments: parsed } }
+                                { input: { toolCallId: call.id, arguments: parsed } },
+                                async (toolSpan) =>
+                                    observeTool(
+                                        tool.name,
+                                        async () => {
+                                            const res = await tool.execute(parsed, context);
+                                            const succeeded = res.succeeded !== false;
+                                            if (!succeeded) recordEvent('tool.business_failed', 'TOOL_RESULT_FAILED');
+                                            toolSpan.update({
+                                                output: {
+                                                    succeeded,
+                                                    resultLength: res.toolResult.length,
+                                                    resultPreview: res.toolResult.slice(0, 1000),
+                                                },
+                                                ...(succeeded ? {} : { level: 'WARNING', statusMessage: 'Tool returned succeeded=false' }),
+                                            });
+                                            return res;
+                                        },
+                                        { input: { toolCallId: call.id, arguments: parsed } }
+                                    )
                             );
                         } catch (error) {
                             removeActivity();

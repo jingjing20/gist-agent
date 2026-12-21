@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { HOME_SUGGESTIONS_PROMPT, parseSuggestionTexts, PROMPT_METADATA } from '@gist/llm';
+import { HOME_SUGGESTIONS_PROMPT, observeLangfuseChain, parseSuggestionTexts, PROMPT_METADATA } from '@gist/llm';
 import { DatabaseService } from '../database/database.service';
 import { SchemaService } from '../database/schema.service';
 import { LlmService } from '../llm/llm.service';
@@ -40,7 +40,17 @@ export class SuggestionService {
             remaining -= length;
         }
         if (!selected.length) return [];
-        const items = parseSuggestionTexts(await this.llm.chat(HOME_SUGGESTIONS_PROMPT, JSON.stringify({ language, schema: selected }), 0));
+        const rawSuggestions = await observeLangfuseChain(
+            'generate-home-suggestions',
+            {
+                userId: String(userId),
+                tags: ['home-suggestions'],
+                input: { datasourceId, language, tableCount: selected.length },
+                metadata: { datasourceId: String(datasourceId), language },
+            },
+            () => this.llm.chat(HOME_SUGGESTIONS_PROMPT, JSON.stringify({ language, schema: selected }), 0, { name: 'generate-home-suggestions.llm' })
+        );
+        const items = parseSuggestionTexts(rawSuggestions);
         await this.db.execute(
             `INSERT INTO datasource_suggestions (datasource_id,user_id,questions) VALUES (?,?,?::jsonb)
             ON CONFLICT(datasource_id,user_id) DO UPDATE SET questions=EXCLUDED.questions,created_at=NOW()`,

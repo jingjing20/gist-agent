@@ -17,6 +17,44 @@ function numberEnv(name: string, fallback: number): number {
     return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
+function booleanEnv(name: string, fallback: boolean): boolean {
+    const raw = process.env[name];
+    if (raw === undefined) return fallback;
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === '') return fallback;
+    if (normalized === 'true' || normalized === '1') return true;
+    if (normalized === 'false' || normalized === '0') return false;
+    throw new Error(`${name} 必须为布尔值（true/false/1/0），当前值：${raw}`);
+}
+
+export interface LangfuseConfig {
+    enabled: boolean;
+    publicKey: string;
+    secretKey: string;
+    baseUrl: string;
+    environment: string;
+    includeUsage: boolean;
+}
+
+export function langfuseConfig(): LangfuseConfig {
+    loadWorkspaceEnv();
+    const baseUrlRaw = process.env.LANGFUSE_BASE_URL?.trim();
+    const baseUrl = baseUrlRaw || 'https://cloud.langfuse.com';
+    try {
+        new URL(baseUrl);
+    } catch {
+        throw new Error(`LANGFUSE_BASE_URL 不是合法的 URL：${baseUrl}`);
+    }
+    return {
+        enabled: booleanEnv('LANGFUSE_ENABLED', false),
+        publicKey: process.env.LANGFUSE_PUBLIC_KEY?.trim() || '',
+        secretKey: process.env.LANGFUSE_SECRET_KEY?.trim() || '',
+        baseUrl,
+        environment: process.env.LANGFUSE_TRACING_ENVIRONMENT?.trim() || process.env.NODE_ENV || 'development',
+        includeUsage: booleanEnv('LANGFUSE_INCLUDE_USAGE', true),
+    };
+}
+
 export interface DatabaseConfig {
     host: string;
     port: number;

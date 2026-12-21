@@ -1,9 +1,9 @@
 import { createHash } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
-import { PROMPT_METADATA } from '@gist/llm';
+import { observeLangfuseAgent, observeLangfuseChain, PROMPT_METADATA } from '@gist/llm';
 import { buildFollowUpContext, generateSuggestions, type SuggestionDiagnostic } from './follow-up-suggestions';
 import type OpenAI from 'openai';
-import { ANALYSIS_RUNTIME_VERSIONS, type AnalysisRunSnapshot } from '@gist/contracts';
+import { ANALYSIS_RUNTIME_VERSIONS, type AnalysisRunSnapshot, type SchemaDetailV1 } from '@gist/contracts';
 import { MemoryRepository } from '@gist/database';
 import { DatabaseService } from '../database/database.service';
 import { SchemaService } from '../database/schema.service';
@@ -15,7 +15,7 @@ import type { GenerationIdentity, GenerationExecutionMetrics } from '../chat/gen
 import { requireNonEmptyString, type SSEEmitter, type SSEEvent, type ToolContext, type Tool } from '../chat/tools/base-tool';
 import { GenerationExecutionError } from '../chat/generation-errors';
 import { resolveModelCapability } from '../chat/model-capabilities';
-import { observeAgent, updateActiveSpan } from '@agent-scope/sdk';
+import { observeAgent, observeSpan, updateActiveSpan } from '@agent-scope/sdk';
 import { AnalysisAgent, type AnalysisRunOptions } from './analysis-agent';
 import { record } from './tool-arguments';
 import { buildAnalysisPrompt, buildAnalysisData, ANALYSIS_PROMPT_METADATA } from './analysis-prompt';
@@ -252,6 +252,7 @@ export class AnalysisRuntimeAdapter {
                 this.llm.streamWithTools(history, tools, {
                     signal,
                     reasoningEnabled: this.llm.isReasoningActive(g.reasoningEnabled),
+                    traceName: 'analyze-data.step',
                 }),
             onEvent: emit,
             checkpoint: input.checkpoint,
@@ -343,18 +344,35 @@ export class AnalysisRuntimeAdapter {
                 await states.report(g, report);
             },
         };
-        const outcome = await observeAgent(
-            'gist-agent.analysis',
-            async () => {
-                const res = await new AnalysisAgent().run(options);
-                updateActiveSpan({ output: { answer: visibleAnswer, status: res.status, reason: res.reason } });
-                return res;
-            },
+        const outcome = await observeLangfuseAgent(
+            'analyze-data',
             {
-                input: { question: input.message },
+                userId: String(g.userId),
                 sessionId: String(g.conversationId),
-                metadata: { generationId: String(g.id), datasourceId: String(g.datasourceId) },
-            }
+                tags: ['analysis'],
+                input: { question: input.message },
+                metadata: {
+                    generationId: String(g.id),
+                    datasourceId: String(g.datasourceId),
+                    reasoningEnabled: g.reasoningEnabled,
+                },
+            },
+            async (agentSpan) =>
+                observeAgent(
+                    'gist-agent.analysis',
+                    async () => {
+                        const res = await new AnalysisAgent().run(options);
+                        const output = { answer: visibleAnswer, status: res.status, reason: res.reason };
+                        updateActiveSpan({ output });
+                        agentSpan.update({ output });
+                        return res;
+                    },
+                    {
+                        input: { question: input.message },
+                        sessionId: String(g.conversationId),
+                        metadata: { generationId: String(g.id), datasourceId: String(g.datasourceId) },
+                    }
+                )
         );
         await access();
         const finalState = {
@@ -389,22 +407,45 @@ export class AnalysisRuntimeAdapter {
             let failure: string | undefined;
             try {
                 // Recheck access and column policies; only inspect tables used this turn.
-                const details = [];
+                const details: SchemaDetailV1[] = [];
                 for (const table of [...session.loadedSchema.keys()].slice(0, 6)) {
                     if (signal.aborted) throw signal.reason ?? new Error('推荐生成已取消');
                     const detail = await this.schema.getSchemaDetail(g.datasourceId, g.userId, table);
                     if (detail) details.push(detail);
                 }
-                const items = await generateSuggestions({
-                    llm: this.llm,
-                    question: input.message,
-                    context: buildFollowUpContext({ state: session.state, outcome, schema: details, blocks: input.blocks }),
-                    signal,
-                    metrics: input.metrics,
-                    onDiagnostic: (result) => {
-                        diagnostic = result;
+                const items = await observeLangfuseChain(
+                    'generate-follow-up-suggestions',
+                    {
+                        userId: String(g.userId),
+                        sessionId: String(g.conversationId),
+                        tags: ['follow-up-suggestions'],
+                        input: { question: input.message },
+                        metadata: {
+                            generationId: String(g.id),
+                            datasourceId: String(g.datasourceId),
+                        },
                     },
-                });
+                    () =>
+                        observeSpan(
+                            'generate-follow-up-suggestions',
+                            () =>
+                                generateSuggestions({
+                                    llm: this.llm,
+                                    question: input.message,
+                                    context: buildFollowUpContext({ state: session.state, outcome, schema: details, blocks: input.blocks }),
+                                    signal,
+                                    metrics: input.metrics,
+                                    onDiagnostic: (result) => {
+                                        diagnostic = result;
+                                    },
+                                }),
+                            {
+                                input: { question: input.message },
+                                sessionId: String(g.conversationId),
+                                metadata: { generationId: String(g.id), datasourceId: String(g.datasourceId) },
+                            }
+                        )
+                );
                 if (items.length && !signal.aborted) {
                     await input.assertWritable();
                     emit({ type: 'suggestions', version: 1, items, prompt: PROMPT_METADATA.followUp });

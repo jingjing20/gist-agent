@@ -120,7 +120,7 @@ export async function generateSuggestions(input: {
                 { role: 'user', content: user },
             ],
             [],
-            { signal: controller.signal, reasoningEnabled: false }
+            { signal: controller.signal, reasoningEnabled: false, traceName: 'generate-follow-up-suggestions.llm' }
         );
         for await (const chunk of stream) {
             if (controller.signal.aborted) throw controller.signal.reason;

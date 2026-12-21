@@ -1,10 +1,12 @@
 import 'reflect-metadata';
 import { loadWorkspaceEnv, workerConfig } from '@gist/config';
+import { initLangfuse } from '@gist/llm';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 
 async function bootstrap(): Promise<void> {
   loadWorkspaceEnv();
+  initLangfuse({ serviceName: 'gist-agent-worker' });
   const app = await NestFactory.create(AppModule);
   app.enableShutdownHooks();
   const { healthPort } = workerConfig();

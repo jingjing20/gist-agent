@@ -1,6 +1,6 @@
 import { quoteIdentifier } from '@gist/database';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { ENRICHMENT_PROMPT, parseJsonArray, PROMPT_METADATA } from '@gist/llm';
+import { ENRICHMENT_PROMPT, observeLangfuseChain, parseJsonArray, PROMPT_METADATA } from '@gist/llm';
 import type { SchemaColumnComment, SchemaCommentChange, SchemaCommentSuggestion, SchemaEnrichmentResult } from '@gist/contracts';
 import { DatabaseService, type TransactionConnection } from '../database/database.service';
 import { LlmService } from '../llm/llm.service';
@@ -109,10 +109,21 @@ export class SchemaEnrichmentService {
                 : [[]];
             return { columns: columns.filter((c) => selected.includes(c.name)), samples };
         });
-        const raw = await this.llm.chat(
-            ENRICHMENT_PROMPT,
-            JSON.stringify({ ...context, columns: context.columns.map((c) => ({ ...c, comment: c.comment.slice(0, 200), commentTruncated: c.comment.length > 200 })) }),
-            0
+        const raw = await observeLangfuseChain(
+            'enrich-schema-comments',
+            {
+                userId: String(userId),
+                tags: ['schema-enrichment'],
+                input: { datasourceId, tableId, columnCount: selected.length },
+                metadata: { datasourceId: String(datasourceId), tableId: String(tableId) },
+            },
+            () =>
+                this.llm.chat(
+                    ENRICHMENT_PROMPT,
+                    JSON.stringify({ ...context, columns: context.columns.map((c) => ({ ...c, comment: c.comment.slice(0, 200), commentTruncated: c.comment.length > 200 })) }),
+                    0,
+                    { name: 'enrich-schema-comments.llm' }
+                )
         );
         // Permission may have changed while the model was running.
         await this.inspect(datasourceId, tableId, userId);

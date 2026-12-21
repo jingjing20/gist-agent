@@ -73,3 +73,6 @@ dist-h5/
 
 # Database backups
 backups/
+
+# Local SDK required by worker and llm package manifests
+!/apps/worker/vendor/agent-scope-sdk-0.3.1.tgz
