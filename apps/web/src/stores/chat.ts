@@ -6,22 +6,15 @@ import { apiFetch } from '../api';
 import { useToastStore } from './toast';
 
 import type { GenerationStatus } from '@gist/contracts';
-interface GenerationState {
-    id: string;
-    conversationId: string;
-    messageId: string;
-    status: GenerationStatus;
-    sequence: number;
-}
-interface UserGenerationEvent extends SSEEvent {
-    eventId: string;
-    streamId: string;
-    generationId: string;
-    conversationId: string;
-    messageId: string;
-    sequence: number;
-    status?: GenerationStatus;
-}
+import {
+    reconcileIncomingEvent,
+    resyncGeneration,
+    type GenerationHistoryResponse,
+    type GenerationResyncSeed,
+    type GenerationState,
+    type StreamReconcileContext,
+    type UserGenerationEvent,
+} from '../lib/chat-stream-reconcile';
 
 export const useChatStore = defineStore('chat', () => {
     const router = useRouter();
@@ -168,46 +161,24 @@ export const useChatStore = defineStore('chat', () => {
         }
     }
 
-    function applyEvent(event: UserGenerationEvent): 'applied' | 'duplicate' | 'gap' {
-        const current = generations.value[event.generationId];
-        if (current && event.sequence <= current.sequence) return 'duplicate';
-        const state = current ?? { id: event.generationId, conversationId: event.conversationId, messageId: event.messageId, status: 'running' as const, sequence: 0 };
-        if (event.sequence > state.sequence + 1) return 'gap';
-        state.sequence = event.sequence;
-        if (event.type === 'done') state.status = event.status ?? 'completed';
-        else if (event.type === 'error') state.status = event.content === '已取消' ? 'cancelled' : 'failed';
-        else if (state.status !== 'cancel_requested') state.status = 'running';
-        generations.value[event.generationId] = state;
-        const conv = conversations.value.find((c) => c.id === event.conversationId);
-        if (!conv) return 'applied';
-        let message = conv.messages.find((m) => m.id === event.messageId);
-        if (!message) {
-            message = { id: event.messageId, role: 'assistant', content: '', blocks: [], timestamp: Date.now() };
-            conv.messages.push(message);
-        }
-        applyBlock(message, event);
-        conv.updatedAt = Date.now();
-        if (event.type === 'done') void fetchMessages(event.conversationId);
-        return 'applied';
+    function createReconcileContext(): StreamReconcileContext {
+        return {
+            generations: generations.value,
+            conversations: conversations.value,
+            applyBlock,
+            async fetchHistory(generationId: string, afterSequence: number): Promise<GenerationHistoryResponse | null> {
+                const response = await apiFetch(`/chat/generations/${generationId}/events?after_sequence=${afterSequence}`);
+                if (!response.ok) return null;
+                return (await response.json()) as GenerationHistoryResponse;
+            },
+            onDone(conversationId: string) {
+                void fetchMessages(conversationId);
+            },
+        };
     }
 
-    async function resync(generationId: string) {
-        const current = generations.value[generationId];
-        if (!current) return;
-        const response = await apiFetch(`/chat/generations/${generationId}/events?after_sequence=${current.sequence}`);
-        const history = await response.json();
-        if (history.mode === 'events') {
-            for (const event of history.events) applyEvent(event);
-        } else {
-            current.sequence = history.snapshot.sequence;
-            current.status = history.snapshot.status;
-            const conv = conversations.value.find((c) => c.id === current.conversationId);
-            const message = conv?.messages.find((m) => m.id === current.messageId);
-            if (message) {
-                message.content = history.snapshot.content || '';
-                message.blocks = history.snapshot.blocks || [];
-            }
-        }
+    async function resync(generationId: string, seed?: GenerationResyncSeed) {
+        await resyncGeneration(createReconcileContext(), generationId, seed);
     }
 
     function applyBlock(message: ChatMessage, event: SSEEvent) {
@@ -352,10 +323,7 @@ export const useChatStore = defineStore('chat', () => {
                         const line = frame.split('\n').find((item) => item.startsWith('data: '));
                         if (!line) continue;
                         const event = JSON.parse(line.slice(6)) as UserGenerationEvent;
-                        if (applyEvent(event) === 'gap') {
-                            await resync(event.generationId);
-                            applyEvent(event);
-                        }
+                        await reconcileIncomingEvent(createReconcileContext(), event);
                         cursor = event.streamId;
                         sessionStorage.setItem(cursorKey, cursor);
                     }

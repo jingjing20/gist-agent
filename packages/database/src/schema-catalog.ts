@@ -132,6 +132,7 @@ export class SchemaCatalogService {
                 name: field.name,
                 type: field.type,
                 ...(field.comment ? { description: field.comment } : {}),
+                ...(field.masked ? { masked: true } : {}),
             })),
         };
     }

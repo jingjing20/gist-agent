@@ -91,9 +91,12 @@ test('SchemaCatalogService returns empty array without querying information_sche
     );
 });
 
-test('SchemaCatalogService builds catalog summary and table detail while respecting deny policies', async () => {
+test('SchemaCatalogService builds catalog summary and table detail while respecting deny and mask policies', async () => {
     const db = createStubDb({
-        policies: [{ table_name: 'orders', column_name: 'secret_token', agent_access: 'deny', mask_type: null }],
+        policies: [
+            { table_name: 'orders', column_name: 'secret_token', agent_access: 'deny', mask_type: null },
+            { table_name: 'ORDERS', column_name: 'Phone', agent_access: 'mask', mask_type: 'last4' },
+        ],
     });
     const service = new SchemaCatalogService(db);
 
@@ -110,7 +113,7 @@ test('SchemaCatalogService builds catalog summary and table detail while respect
         table: 'orders',
         columns: [
             { name: 'order_id', type: 'bigint', description: '订单号' },
-            { name: 'phone', type: 'text', description: '手机号' },
+            { name: 'phone', type: 'text', description: '手机号', masked: true },
         ],
     });
 

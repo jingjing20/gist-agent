@@ -27,11 +27,11 @@ function createExecutor({ allowedTables = ['orders', 'customers'], policies = []
     };
 }
 
-test('validate accepts single SELECT and ensureLimit wraps with outer LIMIT 1000', () => {
+test('validate accepts single SELECT and ensureLimit wraps with outer LIMIT 1001 probe', () => {
     const { executor } = createExecutor();
-    const { astResult, parser } = executor.validate('SELECT order_id, amount FROM orders WHERE status = \'paid\'', ['orders'], []);
+    const { astResult, parser } = executor.validate("SELECT order_id, amount FROM orders WHERE status = 'paid'", ['orders'], []);
     const wrapped = executor.ensureLimit(astResult, parser);
-    assert.match(wrapped, /^SELECT \* FROM \(.+\) AS "__gist_result" LIMIT 1000$/);
+    assert.match(wrapped, /^SELECT \* FROM \(.+\) AS "__gist_result" LIMIT 1001$/);
 });
 
 test('validate rejects multi-statement, write queries, CTE writes, and SELECT INTO', () => {
@@ -187,7 +187,7 @@ test('execute applies last4, hash, and redact masks and normalizes column types'
     });
 
     const result = await executor.execute('SELECT id, amount, huge_id, created_at, phone, email, id_card FROM customers', 1, 7);
-    assert.match(getLastSql(), /LIMIT 1000$/);
+    assert.match(getLastSql(), /LIMIT 1001$/);
     assert.equal(result.rowCount, 2);
     assert.equal(result.isLimited, false);
     assert.equal(result.rows[0].id, 42);
@@ -226,4 +226,43 @@ test('execute maps datasource access changes and missing userId to DATASOURCE_AC
         revokedExecutor.execute('SELECT 1 FROM orders', 1, 7),
         (error) => error.code === 'DATASOURCE_ACCESS_CHANGED' && error.message === '数据源权限已被撤销'
     );
+});
+
+test('execute detects truncation via 1001-row probe without misclassifying inner LIMIT N queries', async () => {
+    const top5Rows = Array.from({ length: 5 }, (_, i) => ({ channel: `ch_${i}`, total: String((i + 1) * 100) }));
+    const { executor: top5Executor, getLastSql } = createExecutor({
+        allowedTables: ['orders'],
+        queryResult: {
+            fields: [
+                { name: 'channel', dataTypeID: 25 },
+                { name: 'total', dataTypeID: 1700 },
+            ],
+            rows: top5Rows,
+        },
+    });
+    const top5 = await top5Executor.execute('SELECT channel, SUM(amount) AS total FROM orders GROUP BY channel ORDER BY total DESC LIMIT 5', 1, 7);
+    assert.match(getLastSql(), /LIMIT 1001$/);
+    assert.equal(top5.rowCount, 5);
+    assert.equal(top5.isLimited, false);
+
+    const exact1000 = await createExecutor({
+        allowedTables: ['orders'],
+        queryResult: {
+            fields: [{ name: 'id', dataTypeID: 23 }],
+            rows: Array.from({ length: 1000 }, (_, i) => ({ id: i + 1 })),
+        },
+    }).executor.execute('SELECT id FROM orders', 1, 7);
+    assert.equal(exact1000.rowCount, 1000);
+    assert.equal(exact1000.isLimited, false);
+
+    const truncated1001 = await createExecutor({
+        allowedTables: ['orders'],
+        queryResult: {
+            fields: [{ name: 'id', dataTypeID: 23 }],
+            rows: Array.from({ length: 1001 }, (_, i) => ({ id: i + 1 })),
+        },
+    }).executor.execute('SELECT id FROM orders', 1, 7);
+    assert.equal(truncated1001.rowCount, 1000);
+    assert.equal(truncated1001.isLimited, true);
+    assert.equal(truncated1001.rows[999].id, 1000);
 });

@@ -151,11 +151,15 @@ export class GenerationService {
     }
 
     async assertWritable(identity: GenerationIdentity): Promise<void> {
-        const rows = await this.db.query<QueryRow[]>("SELECT 1 FROM generation WHERE id=? AND writer_token=? AND status IN ('starting','running')", [
-            identity.id,
-            identity.writerToken,
-        ]);
-        if (!rows.length) throw new GenerationExecutionError('WRITER_OWNERSHIP_LOST', '生成任务写入权已丢失');
+        const rows = await this.db.query<QueryRow[]>('SELECT status, writer_token FROM generation WHERE id=?', [identity.id]);
+        const row = rows[0];
+        if (!row) throw new GenerationExecutionError('WRITER_OWNERSHIP_LOST', '生成任务写入权已丢失');
+        if (row.status === 'cancelled' || (row.status === 'cancel_requested' && row.writer_token === identity.writerToken)) {
+            throw new GenerationExecutionError('CANCELLED', '已取消');
+        }
+        if (row.writer_token !== identity.writerToken || !['starting', 'running'].includes(row.status)) {
+            throw new GenerationExecutionError('WRITER_OWNERSHIP_LOST', '生成任务写入权已丢失');
+        }
     }
 
     async checkpointMessage(identity: GenerationIdentity, blocks: SSEEvent[], llmMessages: OpenAI.Chat.Completions.ChatCompletionMessageParam[]): Promise<void> {

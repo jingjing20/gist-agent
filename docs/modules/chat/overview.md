@@ -48,11 +48,8 @@ module: chat
 - **驱动 Analysis 内核**：Worker `ChatService` 将 `GenerationIdentity`、`AbortSignal`、带缓冲的 `emitter`、`assertWritable` 与 `checkpoint` 回调传入 Analysis 模块；当且仅当任务以 `completed` 终结时，在 `finalize` 同一数据库事务内调用 `promoteAnalysisDraft` 提交本轮分析状态草稿。
 - **记录运行时配置快照**：任务创建时在 `generation` 行固化 `ANALYSIS_RUNTIME_VERSIONS`（Prompt、工具集、上下文、口径、Schema 策略版本）及 `context_upper_bound` 时间锚点。
 
-## 5. 现存设计问题与演进方向（对应 Roadmap R1 / R5）
+## 5. 现存设计问题与演进方向（对应 Roadmap R5）
 
-1. **`getMessages` 泄露内部 `llm_messages`（R1）**：`SELECT m.*` 把工具调用原始 JSON 与模型内部 `reasoning_content` 返回给了前端接口，需改为显式列查询。
-2. **取消请求与写入栅栏竞态（R1）**：用户取消将状态置为 `cancel_requested` 后，若 Worker 恰好在 500ms 轮询前调用 `assertWritable` 或 `publish`（仅允许 `starting | running`），会先抛 `WRITER_OWNERSHIP_LOST`，需在错误归一化时优先核对取消标志以确保终态稳定落为 `cancelled`。
-3. **前端首帧未知任务跳号漏补洞（R1）**：当新建任务 `202` 响应晚于 SSE 第 2 帧到达或跨标签页并发时，`resync` 因 `generations[id]` 尚未初始化而直接返回，接着外层推进了 `streamId` 游标导致漏帧。
-4. **逐 Chunk PG 事务写放大与历史表无清理（R5）**：每个流式文本块均走 PG 行锁 + Outbox 轮询，且 `generation_event / outbox_event` 无过期回收机制。
+1. **逐 Chunk PG 事务写放大与历史表无清理（R5）**：每个流式文本块均走 PG 行锁 + Outbox 轮询，且 `generation_event / outbox_event` 无过期回收机制。
 
 上游：[产品概要设计](../../product/overview.md)、[全局技术架构](../../architecture/overview.md)、[ADR-003](../../decisions/003-transactional-outbox-and-dual-event-log.md)。

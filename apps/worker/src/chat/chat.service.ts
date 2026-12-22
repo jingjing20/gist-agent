@@ -142,7 +142,10 @@ export class ChatService {
             if (signal.aborted) throw new GenerationExecutionError('CANCELLED', '已取消');
         } catch (err: unknown) {
             const cause = signal.aborted && signal.reason instanceof Error ? signal.reason : err;
-            const normalized = normalizeGenerationError(cause, { ownershipLost: ownershipLost(), aborted: signal.aborted && !timedOut });
+            let normalized = normalizeGenerationError(cause, { ownershipLost: ownershipLost(), aborted: signal.aborted && !timedOut });
+            if (normalized.code === 'WRITER_OWNERSHIP_LOST' && !ownershipLost() && (await this.generations.isCancelRequested(generation.id).catch(() => false))) {
+                normalized = { code: 'CANCELLED', message: '已取消', stack: normalized.stack };
+            }
             this.logger.error(`handleChat failed conversationId=${conversationId} userId=${userId} code=${normalized.code}: ${normalized.message}`, normalized.stack);
             blocks.push({ type: 'error', content: normalized.message, errorCode: normalized.code });
             finalStatus = normalized.code === 'CANCELLED' ? 'cancelled' : 'failed';
@@ -166,7 +169,16 @@ export class ChatService {
         try {
             await this.generations.drain(generation);
         } catch (drainError) {
-            if (finalStatus === 'completed') throw drainError;
+            if (finalStatus === 'completed') {
+                if (!ownershipLost() && (await this.generations.isCancelRequested(generation.id).catch(() => false))) {
+                    finalStatus = 'cancelled';
+                    errorDetail = '已取消';
+                    errorCode = 'CANCELLED';
+                    terminal = { type: 'done', status: 'cancelled', errorCode: 'CANCELLED' };
+                } else {
+                    throw drainError;
+                }
+            }
         }
         let finalized: boolean;
         try {

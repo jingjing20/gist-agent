@@ -30,7 +30,7 @@ module: analysis
 
 ### 2.2 只读 SQL 执行与结果质量评估
 
-1. **AST 校验与改写（`SqlExecutor`）**：用 `node-sql-parser` 解析 PostgreSQL 语法（解析失败返可恢复的 `SQL_VALIDATION_FAILED` 供模型改写；多语句、非 `SELECT`、越权表、禁用系统函数、违规引用 `deny/mask` 列直接抛不可重试的 `SQL_SECURITY_REJECTED` 停止本轮）；校验通过后包裹外层 `LIMIT 1000`，交由 `AGENT_DB_USER` 只读连接池在 `15s` 超时内执行，并对数值精度无损转换、对 `mask` 列执行脱敏。 PostgreSQL 常见语法/列名/表名/聚合/超时错误（`42601 / 42703 / 42P01 / 42803 / 42702 / 57014`）转化为结构化提示交还模型自我修正。
+1. **AST 校验与改写（`SqlExecutor`）**：用 `node-sql-parser` 解析 PostgreSQL 语法（解析失败返可恢复的 `SQL_VALIDATION_FAILED` 供模型改写；多语句、非 `SELECT`、越权表、禁用系统函数、违规引用 `deny/mask` 列直接抛不可重试的 `SQL_SECURITY_REJECTED` 停止本轮）；校验通过后包裹外层 `LIMIT 1001` 探针，交由 `AGENT_DB_USER` 只读连接池在 `15s` 超时内执行，若命中超过 `1000` 行则裁切至前 `1000` 行并标记 `isLimited = true`，同时对数值精度无损转换、对 `mask` 列执行脱敏。PostgreSQL 常见语法/列名/表名/聚合/超时错误（`42601 / 42703 / 42P01 / 42803 / 42702 / 57014`）转化为结构化提示交还模型自我修正。
 2. **质量诊断（`assessResultQuality`）**：针对返回结果自动计算各列空值率、时间跨度、预期粒度（`expectedGrain`）重复键冲突、多表 `JOIN` 扇出风险、空结果集与截断状态，生成分级警告（`info / warning / blocking`）随工具结果与 `QueryArtifact` 一并保存。
 
 ### 2.3 证据驱动的可视化与跨轮复用
@@ -55,10 +55,9 @@ module: analysis
 - **依赖 Memory 模块**：分析开始前在 `analysis_state_draft.memories` 固化当前数据源全部 `active` 正式口径快照；对话内通过 `ProposeMemoryTool` 创建待确认候选。
 - **向 Chat 模块输出标准化事件**：通过 `emitter` 输出 `analysis_activity`、`log / log_update`、`sql`、`table`、`chart_loading / chart`、`text_chunk`、`text(analysis)` 与 `suggestions` 事件，并在每轮工具批次结束后触发 `checkpoint()` 落盘消息块。
 
-## 5. 现存设计问题与演进方向（对应 Roadmap R1 / R2 / V1.1）
+## 5. 现存设计问题与演进方向（对应 Roadmap R2 / V1.1）
 
-1. **`extractLimit` 正则误杀带内层 `LIMIT` 的查询（R1 高优 Bug）**：`SELECT ... LIMIT 5` 被外层包裹 `LIMIT 1000` 后，`extractLimit` 抓到内层 `5` 导致 `5 >= 5` 误标 `isLimited = true`，致使所有 Top-N 查询无法调用 `generate_chart` 画图。
-2. **前置强制独立调用 `update_analysis_state` 拖慢首屏且未校验 SQL（R2）**：每次简单查询多耗一轮 LLM 调用，且状态中的过滤条件未与 SQL AST 做一致性核对；`AnalysisRuntimeAdapter`（409 行）职责过重。
-3. **语言与 `visualOnly` 正则补丁脆弱（R2）**：流式拦截英文前缀并拼接机械动作旁白、用正则猜用户是否“只要图表”增加了大量状态分支与心智负担。
+1. **前置强制独立调用 `update_analysis_state` 拖慢首屏且未校验 SQL（R2）**：每次简单查询多耗一轮 LLM 调用，且状态中的过滤条件未与 SQL AST 做一致性核对；`AnalysisRuntimeAdapter`（409 行）职责过重。
+2. **语言与 `visualOnly` 正则补丁脆弱（R2）**：流式拦截英文前缀并拼接机械动作旁白、用正则猜用户是否“只要图表”增加了大量状态分支与心智负担。
 
 上游：[产品概要设计](../../product/overview.md)、[全局技术架构](../../architecture/overview.md)、[ADR-001](../../decisions/001-sql-ast-and-readonly-isolation.md)、[ADR-002](../../decisions/002-analysis-state-draft-atomic-promotion.md)。

@@ -196,7 +196,7 @@ export function analysisTools(input: {
         }),
         tool(
             'get_schema',
-            '读取一张授权表的字段页，字段不静默截断；nextOffset 非空表示还有字段，仅在所需字段尚未读取时继续分页。不得猜测未读取字段。表名来自目录，加载与否不改变权限。',
+            '读取一张授权表的字段页，字段不静默截断；nextOffset 非空表示还有字段，仅在所需字段尚未读取时继续分页。不得猜测未读取字段。标注 masked: true 的脱敏字段仅可在简单 SELECT 中直接输出，不得用于 WHERE、GROUP BY、ORDER BY、JOIN、表达式或 CTE。表名来自目录，加载与否不改变权限。',
             { table: { type: 'string' }, offset: { type: 'integer', minimum: 0 } },
             ['table'],
             async (args, ctx) => {

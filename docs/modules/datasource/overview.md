@@ -52,11 +52,10 @@ module: datasource
 - **向 Analysis / Worker 提供受控 Schema 与权限核验**：提供 `assertDatasourceAccess`、`getAllowedTableNames`、`getColumnPolicies`、`getSchemaCatalogSummary` 与 `getSchemaDetail`，并在每次工具调用及 Artifact 读取时重算 `(可见表集合 + 列策略集合)` 的权限指纹（`accessFingerprint`）。
 - **向 Memory 提供所有权依据**：Memory 模块依据 `data_source.created_by = userId` 判定正式业务口径的写权限。
 
-## 5. 现存设计问题与演进方向（对应 Roadmap R0 / R1 / R3 / V1.1）
+## 5. 现存设计问题与演进方向（对应 Roadmap R3 / V1.1）
 
-1. **`getSchemaDetail` 丢失 `masked` 标记（R1）**：API 与 Worker 的重复 `SchemaService` 已在 R0 收拢为 `@gist/database` 中的唯一 `SchemaCatalogService`；但 `getSchemaDetail` 仍未透传 `masked` 标记，导致模型无法预知某列受脱敏限制而盲目写进 `GROUP BY / WHERE` 触发安全熔断。
-2. **文件解析堆在 Controller 且类型推断退化（R3）**：`DataSourceController` 内嵌 150 行文件解析逻辑，且 `inferMysqlType` 只返回 `BIGINT / DOUBLE / TEXT`，导致日期列与布尔列全部建为 `TEXT`；列名清洗后加后缀未做二次防撞与 63 字节截断校验。
-3. **物理表混居 `public` Schema 且列策略无配置入口（R3）**：`ut_*` 表与平台表同处 `public`，需迁入独立 `gist_data` Schema 实现数据库角色级物理隔离；`datasource_column_policy` 需在表结构界面补齐所有者配置入口。
-4. **缺少列级数据画像（V1.1-1）**：当前 Schema 仅含列名、类型与注释，模型缺少枚举值分布与时间跨度信息。
+1. **文件解析堆在 Controller 且类型推断退化（R3）**：`DataSourceController` 内嵌 150 行文件解析逻辑，且 `inferMysqlType` 只返回 `BIGINT / DOUBLE / TEXT`，导致日期列与布尔列全部建为 `TEXT`；列名清洗后加后缀未做二次防撞与 63 字节截断校验。
+2. **物理表混居 `public` Schema 且列策略无配置入口（R3）**：`ut_*` 表与平台表同处 `public`，需迁入独立 `gist_data` Schema 实现数据库角色级物理隔离；`datasource_column_policy` 需在表结构界面补齐所有者配置入口。
+3. **缺少列级数据画像（V1.1-1）**：当前 Schema 仅含列名、类型与注释，模型缺少枚举值分布与时间跨度信息。
 
 上游：[产品概要设计](../../product/overview.md)、[全局技术架构](../../architecture/overview.md)、[产品迭代路线](../../product/roadmap.md)。

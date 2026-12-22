@@ -179,7 +179,7 @@ export interface SchemaDetailV1 {
     datasourceId: number;
     schema: string;
     table: string;
-    columns: Array<{ name: string; type: string; description?: string }>;
+    columns: Array<{ name: string; type: string; description?: string; masked?: boolean }>;
 }
 
 export interface GenerationJob {

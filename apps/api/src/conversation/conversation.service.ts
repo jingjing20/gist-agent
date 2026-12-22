@@ -17,7 +17,6 @@ export interface Message {
     role: 'user' | 'assistant';
     content: string;
     blocks: unknown[];
-    llm_messages: unknown[];
     created_at: string;
     generation_id?: string;
     generation_status?: string;
@@ -65,7 +64,8 @@ export class ConversationService {
         if (!conv) return [];
 
         const rows = await this.db.query<QueryRow[]>(
-            `SELECT m.*,g.id AS generation_id,g.status AS generation_status,g.last_sequence AS generation_sequence
+            `SELECT m.id,m.conversation_id,m.role,m.content,m.blocks,m.created_at,
+                    g.id AS generation_id,g.status AS generation_status,g.last_sequence AS generation_sequence
                FROM message m
                LEFT JOIN generation g ON g.response_message_id=m.id
               WHERE m.conversation_id=?

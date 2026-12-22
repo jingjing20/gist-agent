@@ -216,10 +216,10 @@ export class SqlExecutor {
         for (const [key, item] of Object.entries(value)) if (key !== 'with') this.validateTableScopes(item, allowed, ctes);
     }
 
-    /** An outer LIMIT also bounds UNION, LIMIT ALL and user-supplied large limits. */
+    /** Probe MAX_ROWS + 1 rows to detect truncation without misclassifying inner LIMIT N queries. */
     ensureLimit(astResult: any, parser: Parser): string {
         const statement = parser.sqlify(astResult.ast, { database: 'Postgresql' }).replace(/;\s*$/, '');
-        return `SELECT * FROM (${statement}) AS "__gist_result" LIMIT ${MAX_ROWS}`;
+        return `SELECT * FROM (${statement}) AS "__gist_result" LIMIT ${MAX_ROWS + 1}`;
     }
 
     /** One deterministic attempt. SQL errors return to the main Agent for visible correction. */
@@ -247,10 +247,11 @@ export class SqlExecutor {
             throw new GenerationExecutionError('SQL_VALIDATION_FAILED', 'SQL 无法规范化为安全的只读查询，请简化 PostgreSQL 表达式后重试；未执行此查询。');
         }
         const detailed = await this.queryWithTimeout(safeSql, datasourceId, 15000, signal);
-        const normalized = this.normalizeRows(detailed.rows as Record<string, unknown>[], detailed.fields);
+        const isLimited = detailed.rows.length > MAX_ROWS;
+        const boundedRows = (isLimited ? detailed.rows.slice(0, MAX_ROWS) : detailed.rows) as Record<string, unknown>[];
+        const normalized = this.normalizeRows(boundedRows, detailed.fields);
         this.applyColumnMasks(normalized.rows, outputMasks);
         for (const column of normalized.columns) if (outputMasks.has(column.name)) column.type = 'string';
-        const limit = this.extractLimit(safeSql);
         const sourceTables = [...new Set((astResult.tableList as string[]).map((item) => this.cleanAstReference(item)).filter(Boolean))];
         const sourceFields = [...new Set((astResult.columnList as string[]).map((item) => this.cleanAstReference(item)).filter((item) => item && item !== '*'))];
         return {
@@ -258,7 +259,7 @@ export class SqlExecutor {
             columns: normalized.columns,
             rows: normalized.rows,
             rowCount: normalized.rows.length,
-            isLimited: limit !== null && normalized.rows.length >= limit,
+            isLimited,
             sourceTables,
             sourceFields,
         };
@@ -270,11 +271,6 @@ export class SqlExecutor {
         const qualifier = parts.at(-2);
         if (!name || name === 'null') return '';
         return qualifier && qualifier !== 'null' && !['select', 'where', 'groupby', 'orderby', 'having', 'join'].includes(qualifier.toLowerCase()) ? `${qualifier}.${name}` : name;
-    }
-
-    private extractLimit(sql: string): number | null {
-        const match = sql.match(/\bLIMIT\s+(\d+)\b/i);
-        return match ? Number(match[1]) : null;
     }
 
     private normalizeRows(rows: Record<string, unknown>[], fields: QueryFieldMetadata[]): { rows: Record<string, unknown>[]; columns: ArtifactColumnV1[] } {
