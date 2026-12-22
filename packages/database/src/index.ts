@@ -34,7 +34,7 @@ export interface DataSourceTableCatalogEntry extends QueryRow {
     created_at: string;
 }
 
-interface CatalogQueryable {
+export interface CatalogQueryable {
     query<T extends QueryRow[] = QueryRow[]>(sql: string, params?: unknown[]): Promise<T>;
 }
 
@@ -265,4 +265,5 @@ export function quoteIdentifier(value: string): string {
 }
 
 export * from './schema-access';
+export * from './schema-catalog';
 export * from './generation-events';

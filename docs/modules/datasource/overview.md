@@ -32,7 +32,7 @@ module: datasource
 1. **边界限制**：仅接受 `.csv / .xlsx / .xls`，单文件最大 `20 MiB`，单个 CSV 或单个 Excel Sheet 最多 `50,000` 行；Excel 支持一次勾选多个 Sheet 批量建表。
 2. **值清洗与列名规范化**：去除 BOM/零宽字符与千分位逗号，空白串统一转为 `null`；列名将非字母数字下划线中文替换为 `_`，同名列追加 `_1, _2` 后缀。
 3. **物理建表与授权（单事务）**：生成随机安全物理表名 `ut_<timestamp>_<random>`，创建物理表并按每批约 `60000 / 列数` 参数上限批量参数化 `INSERT`；通过 `COMMENT ON TABLE / COLUMN` 写入业务表名与原始表头注释；注册进 `datasource_table_catalog (source_type = 'uploaded', is_agent_visible = TRUE)`；若配置了 `AGENT_DB_USER`，同事务执行 `GRANT SELECT`。
-4. **缓存失效**：写入或删表成功后清空 API 进程内 Schema 缓存，并异步触发首页推荐问题失效重算。
+4. **推荐失效**：写入或删表成功后，异步触发首页推荐问题失效重算。
 
 ### 2.3 字段注释 AI 增强与首页推荐问题
 
@@ -54,7 +54,7 @@ module: datasource
 
 ## 5. 现存设计问题与演进方向（对应 Roadmap R0 / R1 / R3 / V1.1）
 
-1. **双端重复 `SchemaService` 与 `masked` 标记丢失（R0 / R1）**：`apps/api` 与 `apps/worker` 各有一份 `SchemaService`；Worker 的 `getSchemaDetail` 丢弃了 `masked` 布尔标记，导致模型无法预知某列受脱敏限制而盲目写进 `GROUP BY / WHERE` 触发安全熔断。
+1. **`getSchemaDetail` 丢失 `masked` 标记（R1）**：API 与 Worker 的重复 `SchemaService` 已在 R0 收拢为 `@gist/database` 中的唯一 `SchemaCatalogService`；但 `getSchemaDetail` 仍未透传 `masked` 标记，导致模型无法预知某列受脱敏限制而盲目写进 `GROUP BY / WHERE` 触发安全熔断。
 2. **文件解析堆在 Controller 且类型推断退化（R3）**：`DataSourceController` 内嵌 150 行文件解析逻辑，且 `inferMysqlType` 只返回 `BIGINT / DOUBLE / TEXT`，导致日期列与布尔列全部建为 `TEXT`；列名清洗后加后缀未做二次防撞与 63 字节截断校验。
 3. **物理表混居 `public` Schema 且列策略无配置入口（R3）**：`ut_*` 表与平台表同处 `public`，需迁入独立 `gist_data` Schema 实现数据库角色级物理隔离；`datasource_column_policy` 需在表结构界面补齐所有者配置入口。
 4. **缺少列级数据画像（V1.1-1）**：当前 Schema 仅含列名、类型与注释，模型缺少枚举值分布与时间跨度信息。

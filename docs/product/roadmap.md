@@ -82,7 +82,7 @@
 
 | 切片 | 目标与交付内容 | 核心验收标准 | 涉及模块 | 状态 |
 | --- | --- | --- | --- | --- |
-| **R0 工程验证底座与共享收拢** | 建立一键离线 `pnpm check`（typecheck + build + 核心确定性单测套件）；建立 `evals/` 真实模型评测骨架与首批 8–10 条标准问数样本；将 API/Worker 重复的 `SchemaService` 收拢至 `@gist/database` | `pnpm check` 离线秒级全绿；API 与 Worker 无重复 Schema 查询实现；`pnpm eval` 可针对测试数据源跑通确定性断言 | 工程基础、DataSource、Analysis | 待启动 |
+| **R0 工程验证底座与共享收拢** | 建立一键离线 `pnpm check`（build + typecheck + 核心确定性单测套件 + eval dry-run）；建立 `evals/` 真实模型评测骨架与首批 8 条标准问数样本；将 API/Worker 重复的 `SchemaService` 收拢至 `@gist/database` | `pnpm check` 离线秒级全绿；API 与 Worker 无重复 Schema 查询实现；`pnpm eval` 可针对测试数据源跑通确定性断言 | 工程基础、DataSource、Analysis | 已完成 |
 | **R1 正确性、安全与竞态缺陷修复** | `SqlExecutor` 改用 `LIMIT 1001` 探测彻底修复 Top-N `isLimited` 误判；`getMessages` 剔除 `llm_messages` 泄露；`getSchemaDetail` 透传 `masked` 标记；修复 `cancel_requested` 与 `WRITER_OWNERSHIP_LOST` 竞态及前端未知任务首帧补洞 | Top-5 带 `LIMIT` 查询可正常生成图表；消息接口响应不含 `llm_messages`；主动取消稳定收敛为 `cancelled`；补齐对应 `[auto]` 单测 | Analysis、Chat、Web | 待启动 |
 | **R2 分析引擎减负与 AST 条件核验** | 取消查数前强制独立一轮 `update_analysis_state` 阻塞，精简 `AnalysisState` 结构；在 `SqlExecutor / ResultQuality` 增加状态声明字段与 SQL AST 的一致性警告；拆解 `AnalysisRuntimeAdapter` 巨型闭包并移除 `visualOnly` / 语言流截留正则补丁 | 简单单表问数最少 2 轮模型调用即可完成（较现状减少至少 1 轮 RTT）；状态声明过滤列未出现在 SQL 时自动产出质量警告；`eval` 准确率不退化 | Analysis | 待启动 |
 | **R3 数据导入重构、物理 Schema 隔离与列策略闭环** | 抽离 `TableImportService`，补齐 `DATE / TIMESTAMPTZ / BOOLEAN / NUMERIC` 推断与 63 字节防碰撞列名算法；新建独立 `gist_data` Schema 存放分析表并收紧 `AGENT_DB_USER` 权限（物理隔离 `public` 平台表）；在表结构管理中开放列级 `allow / mask / deny` 配置及存量表迁移脚本 | 包含日期与布尔列的 CSV 导入后可直接执行 `DATE_TRUNC` 聚合；`AGENT_DB_USER` 直查 `public.app_user` 被 PG 权限层拒绝；前端可配置脱敏列并立即生效 | DataSource、Database | 待启动 |

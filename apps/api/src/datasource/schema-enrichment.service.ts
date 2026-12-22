@@ -4,7 +4,6 @@ import { ENRICHMENT_PROMPT, parseJsonArray, PROMPT_METADATA } from '@gist/llm';
 import type { SchemaColumnComment, SchemaCommentChange, SchemaCommentSuggestion, SchemaEnrichmentResult } from '@gist/contracts';
 import { DatabaseService, type TransactionConnection } from '../database/database.service';
 import { LlmService } from '../llm/llm.service';
-import { SchemaService } from '../database/schema.service';
 
 type TableIdentity = { schema_name: string; table_name: string };
 export function validateCommentChanges(value: unknown): SchemaCommentChange[] {
@@ -56,8 +55,7 @@ export function parseEnrichments(raw: string, allowed: string[]): SchemaCommentS
 export class SchemaEnrichmentService {
     constructor(
         private readonly db: DatabaseService,
-        private readonly llm: LlmService,
-        private readonly schema: SchemaService
+        private readonly llm: LlmService
     ) {}
 
     private async table(tx: TransactionConnection, datasourceId: number, tableId: number, userId: number): Promise<TableIdentity> {
@@ -142,7 +140,6 @@ export class SchemaEnrichmentService {
             await tx.execute('DELETE FROM datasource_suggestions WHERE datasource_id=?', [datasourceId]);
             return this.columns(tx, table);
         });
-        this.schema.clearDatasourceCache(datasourceId);
         return result;
     }
 }

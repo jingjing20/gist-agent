@@ -31,6 +31,7 @@
 | --- | --- | --- | --- |
 | 会话与流式交付 | V0 基线 | [生成任务生命周期、租约与流式补洞契约](modules/chat/features/generation-and-stream-delivery.md) | `approved` |
 | 分析引擎与证据 | V0 基线 | [分析状态草稿提升、证据适用性与收尾门禁契约](modules/analysis/features/analysis-state-and-evidence-gate.md) | `approved` |
+| 分析引擎与证据 | R0 | [工程验证底座与 Schema 服务收拢](modules/analysis/features/r0-verification-and-schema-consolidation.md) | `approved` |
 
 ## ADR · 架构决策记录
 

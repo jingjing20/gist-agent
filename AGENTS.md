@@ -19,6 +19,10 @@ Gist Agent 是面向业务人员的 AI 数据分析助手：用户上传 CSV/Exc
 
 ## 验证与交付
 
-- 当前离线检查：`pnpm typecheck`；涉及 `tests/` 覆盖的模块时先 `pnpm build` 再 `node --test tests/`。统一的 `pnpm check` 与真实模型 `eval` 见 [产品迭代路线](docs/product/roadmap.md) 的 R0 切片。
+- 离线质量门禁：`pnpm check`（工作区构建 + 类型检查 + 全部 `tests/*.test.cjs` 确定性单测 + `evals/run.mjs --dry-run`）；涉及 Prompt、工具协议或上下文装配变更时，在本地数据库与模型配置就绪后手动执行 `pnpm eval`。
 - 不得通过弱化测试、吞掉异常或泄露密钥来制造成功；未执行的检查不得视为通过。
 - 按 [项目开发规范](docs/architecture/conventions.md) 同步受影响的设计、数据库结构与配置，如实报告实际修改、验证结果与未验证事项。
+
+## 项目开发规范 的 Git 操作
+
+在本仓库根目录执行 Git 操作。所有 Git 命令都显式使用 `GIT_TRACE2_EVENT=0 /usr/bin/git`，包括 `status`、`diff`、`log`、`add`、`commit`、`fetch` 和 `push`。每条命令单独带上这个前缀。

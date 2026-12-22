@@ -3,6 +3,7 @@ import { Controller, Get, Post, Patch, Delete, Param, Body, ParseIntPipe, UseInt
 import { FileInterceptor } from '@nestjs/platform-express';
 import { DataSourceService } from './datasource.service';
 import { SuggestionService } from './suggestion.service';
+import { SchemaService } from '../database/schema.service';
 import { CurrentUser } from '../auth/user.decorator';
 import type { User } from '../auth/auth.service';
 import csvParser = require('csv-parser');
@@ -83,7 +84,8 @@ export class DataSourceController {
     constructor(
         private readonly datasourceService: DataSourceService,
         private readonly suggestionService: SuggestionService,
-        private readonly enrichment: SchemaEnrichmentService
+        private readonly enrichment: SchemaEnrichmentService,
+        private readonly schemaService: SchemaService
     ) {}
 
     @Get()
@@ -231,7 +233,7 @@ export class DataSourceController {
 
     @Get(':id/schema')
     async getSchema(@CurrentUser() user: User, @Param('id', ParseIntPipe) id: number) {
-        return this.datasourceService['schemaService'].getStructuredSchema(id, user.id);
+        return this.schemaService.getStructuredSchema(id, user.id);
     }
 
     @Get(':id')

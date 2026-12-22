@@ -1,8 +1,7 @@
 import type { TransactionConnection } from '@gist/database';
 import { quoteIdentifier } from '@gist/database';
-import { Injectable, BadRequestException, NotFoundException, ForbiddenException, Inject, forwardRef } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
-import { SchemaService } from '../database/schema.service';
 import { QueryRow as RowDataPacket } from '../database/database.service';
 
 export interface DataSource {
@@ -39,11 +38,7 @@ export interface DataSourceTable {
  */
 @Injectable()
 export class DataSourceService {
-    constructor(
-        private readonly db: DatabaseService,
-        @Inject(forwardRef(() => SchemaService))
-        private readonly schemaService: SchemaService
-    ) {}
+    constructor(private readonly db: DatabaseService) {}
 
     /**
      * 判断用户是否有权访问数据源：公共 -> 自建 -> 被授权，三级短路
@@ -143,7 +138,6 @@ export class DataSourceService {
             for (const table of tables) await tx.executeNative(`DROP TABLE IF EXISTS public.${quoteIdentifier(table.table_name)}`);
             await tx.execute('DELETE FROM data_source WHERE id=?', [id]);
         });
-        this.schemaService.clearDatasourceCache(id);
     }
 
     async uploadTables(
@@ -151,13 +145,11 @@ export class DataSourceService {
         userId: number,
         tables: Array<{ displayName: string; columns: Array<{ name: string; originalName?: string; type: string }>; rows: Array<Record<string, unknown>> }>
     ): Promise<DataSourceTable[]> {
-        const results = await this.db.withTransaction(async (tx) => {
+        return this.db.withTransaction(async (tx) => {
             const results: DataSourceTable[] = [];
             for (const table of tables) results.push(await this.uploadTable(datasourceId, userId, table.displayName, table.columns, table.rows, tx));
             return results;
         });
-        this.schemaService.clearDatasourceCache(datasourceId);
-        return results;
     }
 
     /**
@@ -166,7 +158,7 @@ export class DataSourceService {
      * 2. PostgreSQL 参数化批量 INSERT
      * 3. COMMENT ON 写入表和列注释
      * 4. 注册到统一表目录
-     * 5. 刷新 Schema 缓存；注释增强由用户主动发起
+     * 5. 注释增强由用户主动发起
      *
      * 表名使用 ut_{timestamp}_{random} 格式，避免用户输入带来的注入风险
      */
@@ -294,7 +286,6 @@ export class DataSourceService {
             await tx.execute('DELETE FROM datasource_table_catalog WHERE id=? AND datasource_id=?', [tableId, datasourceId]);
             await tx.execute('DELETE FROM datasource_suggestions WHERE datasource_id=?', [datasourceId]);
         });
-        this.schemaService.clearDatasourceCache(datasourceId);
         return datasourceId;
     }
 
