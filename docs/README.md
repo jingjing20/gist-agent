@@ -1,56 +1,49 @@
-# Gist Agent 项目文档
+# 设计文档索引
 
-用途：从当前源码理解产品全貌与关键实现，并为持续迭代提供可追溯知识。适用读者：产品、架构、全栈、Agent开发者及AI Coding。
+本目录保存 Gist Agent 的权威设计资产。文档用于指导维护者与 AI Coding 理解业务主干、架构边界与模块契约；存量交付基线与后续重构/功能进度统一以仓库代码、Git 历史及 [产品迭代路线](product/roadmap.md) 为准。
 
-本套文档基于 **2026-10-14当前工作区（HEAD ce5dbfb，含已有未提交修改）**，只描述已落地实现。未恢复旧文档，未修改业务代码或配置。事实等级与分析基线见[ANALYSIS_PROGRESS](ANALYSIS_PROGRESS.md)。
+## L1 · 全局概要设计
 
-## 项目总体理解
-
-Gist Agent让用户上传CSV/Excel并通过自然语言分析已授权数据。Vue前端与NestJS API管理账号、会话、数据源和知识；独立BullMQ Worker运行单Agent工具决策循环，查询同一PostgreSQL中的目录表，保存SQL及结果证据，再流式交付正文/表格/图表。长期知识按数据源管理，跨轮分析条件按会话保存；失败草稿与已提交状态分开。
-
-系统具备较明确的执行、权限、证据和状态边界，但结论和SQL业务语义仍主要由模型判断，不能把流程状态当作自动正确性证明。问题、推断和运行待确认范围集中于[问题记录](guides/risks-and-open-questions.md)。
-
-## 完整索引
-
-| 目录/文件 | 回答的问题 | 文档 |
+| 文档 | 权威职责 | 适合何时阅读 |
 | --- | --- | --- |
-| [design](design/README.md) | 项目是什么、有哪些能力、整体如何设计 | 产品、系统架构、Agent、分析引擎、知识/上下文、前端/API、数据模型 |
-| [guides](guides/README.md) | 代码怎么工作、修改和排查哪里开始 | 环境、Agent Loop、任务生命周期、SQL/Artifact、状态、数据库持久化、Memory、Schema、前端流、问题 |
-| [decisions](decisions/README.md) | 哪些重要理由有证据，哪些待确认 | AST校验、草稿共同提交、待确认选择 |
-| [reference](reference/README.md) | 接口、表、工具分别做什么，定义怎么查 | 路由/DDL与用途注释合并参考、工具场景与契约、配置、生成器 |
-| [ANALYSIS_PROGRESS](ANALYSIS_PROGRESS.md) | 分析覆盖、证据和后续恢复 | 阶段、模块地图、确认结论、待确认范围 |
-| [VALIDATION](VALIDATION.md) | 文档完成了哪些核验 | 链接/图/生成参考/写入边界及运行限制 |
-| [verify.py](verify.py) | 如何重复文档快速检查 | 只读链接/导航/图结构/敏感模式检查 |
+| [产品概要设计](product/overview.md) | 产品定位、核心数据分析闭环、领域概念模型、功能地图与非目标 | 理解项目全貌或评估产品需求边界 |
+| [产品迭代路线](product/roadmap.md) | V0 已交付基线、现存架构问题诊断、R0–R5 治理重构切片与 V1.1 演进计划 | 选择下一个开发/重构任务或核对进度 |
+| [全局技术架构](architecture/overview.md) | 进程与包分层、数据库双连接隔离、23 张表写入归属、异步事件流与安全基线 | 跨模块设计、排查全链路问题、评审架构变更 |
+| [项目开发规范](architecture/conventions.md) | L1–L3 文档分层、Spec 状态门禁、代码规范、`check` / `eval` 双轨验证与交付标准 | 任何设计、重构或功能开发任务开始前 |
 
-## 推荐阅读顺序
+## L2 · 模块概要设计
 
-1. [产品概览](design/product.md) → [整体架构](design/architecture.md)，建立功能地图和进程边界。
-2. [Agent架构](design/agent.md) → [分析引擎](design/analysis-engine.md) → [知识上下文](design/knowledge-and-context.md)，理解决策、查询与口径。
-3. [前端/API](design/frontend-api.md) → [数据库](design/data-model.md)，掌握交付、实体关系和关键字段语义，再读[数据库持久化](guides/database-persistence.md)跟踪一轮分析的实际写入。
-4. [开发入口](guides/development.md) → [Generation生命周期](guides/generation-lifecycle.md) → [Agent Loop](guides/agent-loop.md) → [SQL与证据](guides/sql-and-artifacts.md)，追踪端到端实现。
-5. 按修改领域读[状态](guides/context-and-state.md)、[Memory](guides/memory.md)、[Schema](guides/datasource-and-schema.md)、[前端](guides/frontend-streaming.md)。查字段用reference，查原因用decisions，排查先读[问题记录](guides/risks-and-open-questions.md)。
+位置：`docs/modules/<module>/overview.md`。定义各业务模块的职责边界、核心流程、权威数据归属、关键不变量、跨模块契约及现存待治理问题。
 
-## 证据与维护原则
+| 模块 | 文档 | 核心职责范围 | 状态 |
+| --- | --- | --- | --- |
+| 账号与用户体系（Auth） | [auth/overview.md](modules/auth/overview.md) | 注册登录、JWT 凭据版本校验、SMTP 找回密码、个人资料 | `approved` |
+| 数据源与 Schema（DataSource） | [datasource/overview.md](modules/datasource/overview.md) | 数据源三级权限、CSV/Excel 导入建表、列注释 AI 增强、列访问策略、首页推荐问题 | `approved` |
+| 会话与流式交付（Chat） | [chat/overview.md](modules/chat/overview.md) | 会话与消息管理、Generation 生命周期、写入权租约、Outbox -> Redis Streams -> SSE 实时流与补洞 | `approved` |
+| 分析引擎与证据（Analysis） | [analysis/overview.md](modules/analysis/overview.md) | 单循环 AnalysisAgent、上下文预算装配、只读 SQL AST 执行器、结果质量评估、Query/Chart Artifact 与追问推荐 | `approved` |
+| 业务口径与记忆（Memory） | [memory/overview.md](modules/memory/overview.md) | 数据源级正式记忆、版本历史、对话记忆意图与模型候选确认、轮次固定快照召回 | `approved` |
 
-- 已确认：直接源码/Schema/配置/调用关系。推断：对作用或用户的合理解释。待确认：线上状态、历史原因或业务要求证据不足。静态事实与运行验证分开。
-- 设计说明职责和关系；指南记录运行机制；参考定义优先以源码为主；ADR只写有依据的原因。交叉链接代替重复维护完整代码/类型。
-- 每次功能变更同步主要文档：页面/API或权限改产品和前后端设计；工具/Prompt/state改Agent和相应指南；Schema改数据模型并重生成reference；真实架构决策补ADR。
-- AI Coding先读索引、进度和领域文档，再读对应源码；若文档与源码冲突，核对源码并记录修订，不能把旧文档当新实现指令。
-- 参考重生成：`python3 docs/reference/generate.py`；检查：`python3 docs/reference/generate.py --check`、`python3 docs/verify.py`。新增/删除接口或平台表同时维护reference用途JSON；已有实现行为变化仍需人工核对用途，不以生成一致代替语义检查。两者无需数据库或外部服务。
-- 新规划单独标“未实现”，不得混进As-Is。后续会话从ANALYSIS_PROGRESS恢复，记录新增证据、未解决项和验证结果。
+## L3 · 功能与核心机制详细设计
 
-根README当前已有部分链接指向另一套不存在的docs文件，本次遵守只写docs范围未修改根README；请以本索引为阅读入口，维护者之后可将根索引切换到docs/README.md。
+位置：`docs/modules/<module>/features/<feature>.md`，统一遵循 [功能详细设计模板](templates/feature-spec.md)。存量功能仅对跨表/跨进程高复杂度核心机制保留基线 L3；后续所有重构切片（R0–R5）与新功能切片在编码前按需建立 L3，仅 `approved` 状态允许进入业务编码。
 
+| 归属模块 | 切片 / 基线 | 功能规范 | 状态 |
+| --- | --- | --- | --- |
+| 会话与流式交付 | V0 基线 | [生成任务生命周期、租约与流式补洞契约](modules/chat/features/generation-and-stream-delivery.md) | `approved` |
+| 分析引擎与证据 | V0 基线 | [分析状态草稿提升、证据适用性与收尾门禁契约](modules/analysis/features/analysis-state-and-evidence-gate.md) | `approved` |
 
-## 第二轮深化后的阅读方式
+## ADR · 架构决策记录
 
-本轮重点补齐开发者讲解深度：核心指南按用户场景、关键对象、状态变化和失败分支展开；数据库设计解释关键字段的业务用途及读写方，[持久化指南](guides/database-persistence.md)用同一轮分析串联各表。
+位置：`docs/decisions/`。记录跨模块、安全关键或有显著工程代价的架构取舍。
 
-如果希望先检查文档是否真正讲清功能，建议选一个具体问题：
+| 编号 | 决策主题 | 文档 | 状态 |
+| --- | --- | --- | --- |
+| ADR-001 | Agent SQL 采用 AST 白名单校验与独立只读连接池隔离 | [001-sql-ast-and-readonly-isolation.md](decisions/001-sql-ast-and-readonly-isolation.md) | `accepted` |
+| ADR-002 | 分析状态采用单轮草稿隔离与完成事务原子提升 | [002-analysis-state-draft-atomic-promotion.md](decisions/002-analysis-state-draft-atomic-promotion.md) | `accepted` |
+| ADR-003 | 跨进程任务与流式事件采用 PostgreSQL Outbox 双层投递 | [003-transactional-outbox-and-dual-event-log.md](decisions/003-transactional-outbox-and-dual-event-log.md) | `accepted` |
 
-- “为什么工具已经展示图表，还不能完成回答？”读[Agent Loop](guides/agent-loop.md)的收尾状态。
-- “明明查到了行，为什么不能据此画图或得出总体结论？”读[SQL/Artifact](guides/sql-and-artifacts.md)的质量和数据变化。
-- “浏览器收到第12条却缺第11条事件怎么办？”读[前端协作](guides/frontend-streaming.md)的补洞示例。
-- “取消之后哪些数据保留、哪些状态不会传给下一轮？”读[持久化](guides/database-persistence.md)与[状态](guides/context-and-state.md)。
+## 阅读与维护约定
 
-教学片段是缩小后的真实契约形状，标识/行值为构造数据；真实函数、字段、条件和事务以链接源码为证据。第二轮完成和验证范围记录于[分析进度](ANALYSIS_PROGRESS.md)。
+1. **新成员 / 新会话上手顺序**：[产品概要设计](product/overview.md) → [全局技术架构](architecture/overview.md) → [产品迭代路线](product/roadmap.md) → 目标任务的 L2 模块文档与对应源码。
+2. **契约变更方式**：修改业务规则、状态机、表结构或工具协议前，先原地修订对应 L2/L3 文档并经维护者确认，不另建过程性报告或追加文末补丁。
+3. **运维部署参考**：生产容器编排、环境变量与数据库初始化操作见根目录 [README.md](../README.md) 与 [DEPLOY.md](../DEPLOY.md)。

@@ -1,63 +1,40 @@
 # Gist Agent
 
-Upload CSV / Excel files, analyze data with natural-language questions, and inspect query results, SQL and supporting evidence.
+Evidence-driven natural-language data analysis assistant for CSV / Excel files: ask questions in plain language, inspect read-only SQL, interactive tables and charts backed by persisted query artifacts.
 
 English · [简体中文](README.md)
 
-## Capabilities
+## Entry Points
 
-Datasource permissions, multi-sheet uploads, a single tool-using analysis agent, charts and tables, versioned datasource memories, schema-comment suggestions, background tasks, cancellation and SSE recovery.
+- [Design Documentation Index](docs/README.md) (maintained in Chinese): L1 product & architecture overviews, L2 module specs, L3 feature contracts, and ADRs.
+- [Product Roadmap](docs/product/roadmap.md): V0 baseline, architectural diagnosis, and R0–R5 refactoring slices.
+- [Development Conventions](docs/architecture/conventions.md): Spec-driven workflow, code rules, and verification gates.
+- [AGENTS.md](AGENTS.md): Repository guardrails for AI coding agents.
+- [Deployment Guide](DEPLOY.md): Docker Compose setup, environment variables, migrations, and operations.
 
-The Vue 3 / Pinia / ECharts frontend connects to a NestJS API. A separate BullMQ / Redis Worker executes analysis; PostgreSQL stores application state and query artifacts. Models use an OpenAI-compatible Chat Completions endpoint with streaming and tool calls.
+## Quick Start
 
-Datasources are logical workspaces in the same PostgreSQL database. External database connections are not implemented. Query artifacts support inspection; natural-language conclusions are not automatically checked number by number. Clear Chinese “记住：” instructions may save memories directly; model-proposed candidates require confirmation.
-
-## Local setup
-
-Use Node.js 22 and pnpm 9.15.9. Containers use PostgreSQL 17 and Redis 7.
+Requires Node.js 22, pnpm 9.15.9, PostgreSQL 17, and Redis 7.
 
 ```bash
 pnpm install
-cp .env.example .env
+test -e .env || cp .env.example .env
 ```
 
-Preserve an existing `.env`. Set model credentials and an available model name, database credentials, JWT_SECRET, and AGENT_DB_USER / AGENT_DB_PASSWORD.
+Configure an OpenAI-compatible model supporting streaming tool calls (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`), PostgreSQL credentials, a dedicated `JWT_SECRET` (at least 32 characters in production), `APP_ORIGIN`, and the least-privilege read-only database role `AGENT_DB_USER` / `AGENT_DB_PASSWORD`.
 
-Start dependency containers:
+Start locally with hot reload using either native Homebrew services or Dockerized PostgreSQL/Redis:
 
 ```bash
-docker compose up -d postgres redis
+# Option A: macOS Homebrew PostgreSQL 17 + Redis
+pnpm dev:local
+
+# Option B: Docker PostgreSQL (15432) + Redis (16379) with host hot-reload apps
+pnpm dev:docker
 ```
 
-For applications running on the host, set DB_HOST=127.0.0.1, DB_PORT=15432 and REDIS_URL=redis://127.0.0.1:16379.
+Web runs at `http://localhost:5173` and proxies `/api` to `http://localhost:3000`. Run `pnpm typecheck`, `pnpm build`, and `node --test tests/*.test.cjs` for offline verification.
 
-```bash
-pnpm --filter @gist/api... --filter @gist/worker... build
-pnpm init-db
-pnpm dev
-```
+## License
 
-Initialization creates application tables, the default datasource and the configured read-only database role. It does not seed business data. Register an account, create a datasource and upload files; uploads to the default datasource are disabled.
-
-Web runs at [localhost:5173](http://localhost:5173); API at [localhost:3000](http://localhost:3000). Both API and Worker must run to execute analysis. Use `pnpm typecheck` and `pnpm build` for static checks and compilation.
-
-## Documentation
-
-Detailed documentation is maintained in Chinese:
-
-- [Project overview](docs/overview.md)
-- [Product](docs/product.md)
-- [System architecture](docs/architecture.md)
-- [Agent, state, memory and evidence](docs/agent.md)
-- [Three-turn walkthrough](docs/walkthrough.md)
-- [Core contracts](docs/contracts.md)
-- [Core workflows](docs/workflows.md)
-- [Frontend](docs/frontend.md)
-- [Backend and API](docs/backend.md)
-- [Database](docs/database.md)
-- [Capabilities and operating limits](docs/limitations.md)
-- [Deployment](DEPLOY.md)
-
-Password recovery uses SMTP and the configured APP_ORIGIN. Password changes require the current password and invalidate old JWT credentials on subsequent requests. Deployment settings and database state must be checked in the deployed environment.
-
-[MIT license](LICENSE)
+[MIT](LICENSE)

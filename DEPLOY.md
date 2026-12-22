@@ -1,6 +1,6 @@
 # 部署与运维
 
-本文对应当前 PostgreSQL / Redis / API / Worker / Web 架构。架构、业务流程与数据结构见[项目文档](README.md#项目文档)，当前实现限制见[能力与运行边界](docs/limitations.md)。
+本文对应当前 PostgreSQL / Redis / API / Worker / Web 架构。系统设计、业务模块与数据结构见 [设计文档索引](docs/README.md)，现存架构限制与演进计划见 [产品迭代路线](docs/product/roadmap.md)。
 
 ## 环境和配置
 
