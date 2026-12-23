@@ -36,7 +36,6 @@ export function buildFollowUpContext(input: {
             })),
             definitions: s.temporaryNotes.slice(0, 5).map((n) => ({ name: n.name.slice(0, 100), description: n.description.slice(0, 300) })),
             openQuestions: s.openQuestions.slice(0, 5).map((q) => q.slice(0, 300)),
-            hypotheses: s.hypotheses.slice(0, 5).map((h) => ({ statement: h.statement.slice(0, 300), status: h.status })),
         },
         status: input.outcome.status,
         missingItems: input.outcome.missingItems.slice(0, 5).map((s) => s.slice(0, 300)),

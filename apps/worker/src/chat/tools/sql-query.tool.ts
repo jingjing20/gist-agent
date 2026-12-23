@@ -118,6 +118,8 @@ export class SqlQueryTool implements Tool {
                 rows: r.rows,
                 isLimited: r.isLimited,
                 toolResultTruncated: resultRows.length !== r.rows.length,
+                predicateSummary: r.predicateSummary,
+                analysisState: ctx.analysisContext?.state,
             });
 
             let queryArtifactId: string | undefined;

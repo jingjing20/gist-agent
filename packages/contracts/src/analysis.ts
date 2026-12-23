@@ -1,7 +1,7 @@
 /** Sole active analysis runtime. Persist these versions on each generation. */
 export const ANALYSIS_RUNTIME_VERSIONS = {
-    promptPolicy: 'analysis-core-v3',
-    toolset: 'analysis-tools-v4',
+    promptPolicy: 'analysis-core-v4',
+    toolset: 'analysis-tools-v5',
     contextPolicy: 'analysis-context-v3',
     memoryPolicy: 'datasource-memory-v2',
     schemaContext: 'schema-context-v4',
@@ -45,7 +45,6 @@ export interface AnalysisState {
     filters: Array<{ field: string; operator: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'in'; value: string | number | boolean | null | Array<string | number | boolean> }>;
     grain: string | null;
     freshness: 'reuse_allowed' | 'current_generation';
-    hypotheses: Array<{ id: string; statement: string; status: 'open' | 'supported' | 'refuted' | 'unresolved'; evidenceIds: string[] }>;
     openQuestions: string[];
 }
 export interface AnalysisEvidenceContext {

@@ -1,4 +1,48 @@
-import type { ArtifactColumnV1, QueryPlanV1, ResultQualityV1, ResultQualityWarningV1 } from '@gist/contracts';
+import type { AnalysisState, ArtifactColumnV1, QueryPlanV1, ResultQualityV1, ResultQualityWarningV1 } from '@gist/contracts';
+import type { SqlPredicateSummary } from './tools/sql-executor';
+
+export function checkSqlConditionAlignment(
+    analysisState: Pick<AnalysisState, 'filters' | 'timeRange'> | undefined,
+    predicateSummary: SqlPredicateSummary | undefined
+): ResultQualityWarningV1[] {
+    if (!analysisState || !predicateSummary) return [];
+    const warnings: ResultQualityWarningV1[] = [];
+    const referencedTables = new Set(predicateSummary.referencedTables);
+    const qualified = new Set(predicateSummary.qualifiedPredicateColumns);
+    const unqualified = new Set(predicateSummary.unqualifiedPredicateColumns);
+
+    for (const filter of analysisState.filters) {
+        const normalizedField = filter.field.trim().toLowerCase();
+        const dotIndex = normalizedField.indexOf('.');
+        if (dotIndex <= 0) continue;
+        const table = normalizedField.slice(0, dotIndex);
+        const column = normalizedField.slice(dotIndex + 1);
+        const applied = qualified.has(normalizedField) || (referencedTables.has(table) && unqualified.has(column));
+        if (!applied) {
+            warnings.push(
+                warning(
+                    'STATE_FILTER_UNAPPLIED',
+                    'warning',
+                    `分析条件声明了筛选字段 ${filter.field}，但本次 SQL 过滤子句未引用该字段`,
+                    '请核对 SQL 是否遗漏了筛选条件；若为辅助查询请在结论中说明范围'
+                )
+            );
+        }
+    }
+
+    if (analysisState.timeRange !== null && !predicateSummary.hasPredicateClause) {
+        warnings.push(
+            warning(
+                'STATE_TIME_RANGE_UNAPPLIED',
+                'warning',
+                '分析条件声明了时间范围，但本次 SQL 未包含任何过滤子句',
+                '请核对 SQL 是否遗漏了时间过滤条件；若为全量或维度辅助查询请在结论中说明'
+            )
+        );
+    }
+
+    return warnings;
+}
 
 export function assessResultQuality(input: {
     plan: QueryPlanV1;
@@ -7,6 +51,8 @@ export function assessResultQuality(input: {
     rows: Record<string, unknown>[];
     isLimited: boolean;
     toolResultTruncated?: boolean;
+    predicateSummary?: SqlPredicateSummary;
+    analysisState?: Pick<AnalysisState, 'filters' | 'timeRange'>;
 }): ResultQualityV1 {
     const warnings: ResultQualityWarningV1[] = [];
     const rowCount = input.rows.length;
@@ -50,6 +96,8 @@ export function assessResultQuality(input: {
             );
         }
     }
+
+    warnings.push(...checkSqlConditionAlignment(input.analysisState, input.predicateSummary));
 
     return {
         expectedGrain: input.plan.expectedGrain,

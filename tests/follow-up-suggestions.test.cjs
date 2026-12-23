@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { buildFollowUpContext, generateSuggestions } = require('../apps/worker/dist/analysis/follow-up-suggestions.js');
-const state = { question: 'DAU趋势？', timeRange: null, comparisonRange: null, grain: 'day', filters: [], temporaryNotes: [], openQuestions: [], hypotheses: [] };
+const state = { question: 'DAU趋势？', timeRange: null, comparisonRange: null, grain: 'day', filters: [], temporaryNotes: [], openQuestions: [] };
 const outcome = { status: 'complete', reason: null, missingItems: [] };
 test('passes authorized source fields and final answer without process narration', () => {
     const context = buildFollowUpContext({

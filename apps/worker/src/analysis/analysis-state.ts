@@ -18,7 +18,6 @@ export function newAnalysisState(conversationId: string, datasourceId: number, q
         filters: [],
         grain: null,
         freshness: 'reuse_allowed',
-        hypotheses: [],
         openQuestions: [],
     };
 }
@@ -80,7 +79,6 @@ export async function patchAnalysisState(
         memories: DatasourceMemory[];
         sourceMessageId: string;
         fieldAllowed(field: string): Promise<boolean>;
-        validateEvidence(id: string, state: AnalysisState): Promise<void>;
     }
 ): Promise<AnalysisState> {
     exactKeys(args, ['expectedRevision', 'mode', 'patch', 'reason']);
@@ -88,7 +86,7 @@ export async function patchAnalysisState(
     text(args.reason);
     if (args.mode !== undefined && !['patch', 'start_new_task'].includes(String(args.mode))) throw new Error('状态模式无效');
     const patch = record(args.patch);
-    exactKeys(patch, ['question', 'memoryRefs', 'temporaryNotes', 'timeRange', 'comparisonRange', 'filters', 'grain', 'freshness', 'hypotheses', 'openQuestions']);
+    exactKeys(patch, ['question', 'memoryRefs', 'temporaryNotes', 'timeRange', 'comparisonRange', 'filters', 'grain', 'freshness', 'openQuestions']);
     const state = args.mode === 'start_new_task' ? newAnalysisState(current.conversationId, current.datasourceId, current.question, current.revision) : structuredClone(current);
     if (patch.question !== undefined) state.question = text(patch.question);
     if (patch.memoryRefs !== undefined) {
@@ -129,21 +127,7 @@ export async function patchAnalysisState(
         }
     }
     for (const filter of state.filters) if (!(await deps.fieldAllowed(filter.field))) throw new Error('已有筛选字段失效，请移除或修订');
-    if (conditionSignature(state) !== conditionSignature(current)) state.hypotheses = [];
     if (patch.openQuestions !== undefined) state.openQuestions = list(patch.openQuestions).map(text);
-    if (patch.hypotheses !== undefined) {
-        state.hypotheses = [];
-        for (const v of list(patch.hypotheses)) {
-            const h = record(v);
-            exactKeys(h, ['id', 'statement', 'status', 'evidenceIds']);
-            if (!['open', 'supported', 'refuted', 'unresolved'].includes(String(h.status))) throw new Error('假设状态无效');
-            const evidenceIds = list(h.evidenceIds).map(text);
-            if (['supported', 'refuted'].includes(String(h.status)) && !evidenceIds.length) throw new Error('已判断假设需要证据');
-            for (const id of evidenceIds) await deps.validateEvidence(id, state);
-            state.hypotheses.push({ id: text(h.id), statement: text(h.statement), status: h.status as AnalysisState['hypotheses'][number]['status'], evidenceIds });
-        }
-        if (new Set(state.hypotheses.map((h) => h.id)).size !== state.hypotheses.length) throw new Error('假设 ID 重复');
-    }
     state.revision = current.revision + 1;
     state.status = 'active';
     return state;

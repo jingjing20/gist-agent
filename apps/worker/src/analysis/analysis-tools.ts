@@ -48,7 +48,6 @@ export interface AnalysisSession {
     observed: Map<string, QueryArtifactV1>;
     loadedSchema: Map<string, string>;
     memoryChanges: string[];
-    prepared: boolean;
 }
 export function analysisTools(input: {
     session: AnalysisSession;
@@ -82,7 +81,7 @@ export function analysisTools(input: {
         }),
         tool(
             'update_analysis_state',
-            '必须独立调用，不与其他工具同批执行；收到成功结果后再执行依赖工具。先显式更新本轮问题、记忆引用、时间、筛选或粒度，再查询。新任务用 start_new_task。临时约定来源自动绑定当前用户消息；不写长期记忆。最新数据请求设 freshness=current_generation。',
+            '仅在需要记录或变更本轮问题、记忆引用、时间、筛选、粒度或开启新任务（start_new_task）时调用；可与查询工具同批调用（系统会先执行本工具），简单单次查询无需先调用。临时约定来源自动绑定当前用户消息；不写长期记忆。最新数据请求设 freshness=current_generation。',
             {
                 expectedRevision: { type: 'integer' },
                 mode: { type: 'string', enum: ['patch', 'start_new_task'] },
@@ -132,19 +131,6 @@ export function analysisTools(input: {
                         },
                         grain: { type: ['string', 'null'] },
                         freshness: { type: 'string', enum: ['reuse_allowed', 'current_generation'] },
-                        hypotheses: {
-                            type: 'array',
-                            items: {
-                                type: 'object',
-                                properties: {
-                                    id: { type: 'string' },
-                                    statement: { type: 'string' },
-                                    status: { type: 'string', enum: ['open', 'supported', 'refuted', 'unresolved'] },
-                                    evidenceIds: { type: 'array', items: { type: 'string' } },
-                                },
-                                required: ['id', 'statement', 'status', 'evidenceIds'],
-                            },
-                        },
                         openQuestions: { type: 'array', items: { type: 'string' } },
                     },
                 },
@@ -164,13 +150,6 @@ export function analysisTools(input: {
                                 throw new GenerationExecutionError('TOOL_EXECUTION_FAILED', '筛选字段读取失败');
                             }
                         },
-                        validateEvidence: async (id, state) => {
-                            const a = await evidence(id);
-                            if (!session.observed.has(id)) throw new Error('假设只能引用本轮已观察或回读的证据');
-                            const mismatch = evidenceMismatch(a, state, g.id);
-                            if (mismatch) throw new Error(mismatch);
-                            if (a.isLimited || a.resultQuality?.warnings.some((w) => w.severity === 'blocking')) throw new Error('质量受限证据不能确认假设');
-                        },
                     });
                 } catch (e) {
                     if (e instanceof GenerationExecutionError) throw e;
@@ -178,8 +157,7 @@ export function analysisTools(input: {
                 }
                 await states.save(g, session.state.revision, next);
                 session.state = next;
-                session.prepared = true;
-                ctx.analysisContext = { state: next, memories: session.memories.filter((d) => next.memoryRefs.some((r) => r.id === d.id && r.version === d.version)) };
+                ctx.analysisContext = { ...ctx.analysisContext, state: next, memories: session.memories.filter((d) => next.memoryRefs.some((r) => r.id === d.id && r.version === d.version)) };
                 return result({ state: next, notice: '条件变化后旧证据需重新检查；状态记录不等于 SQL 已按这些条件执行，须核对实际查询。' });
             }
         ),
@@ -246,7 +224,6 @@ export function analysisTools(input: {
             ['queryArtifactId'],
             async (args, ctx) => {
                 await access(ctx);
-                if (!session.prepared) return result({ error: '请先调用 update_analysis_state 确认本轮条件' }, false);
                 const id = string(args.queryArtifactId),
                     offset = number(args.offset, 0, 100000);
                 if (args.mode !== undefined && !['current', 'comparison'].includes(String(args.mode))) return result({ error: '读取模式错误' }, false);

@@ -208,7 +208,6 @@ async function runCase(runtime, db, llmClient, datasourceId, fixture, evalCase) 
         observed: new Map(),
         loadedSchema: new Map(),
         memoryChanges: [],
-        prepared: false,
     };
     const statesStub = {
         async save(_g, expected, next) {
@@ -259,16 +258,11 @@ async function runCase(runtime, db, llmClient, datasourceId, fixture, evalCase) 
         analysisContext: { state: session.state, memories: selectedMemories() },
     };
     const readEvidence = async (id) => (await artifacts.readQueryArtifact(id, userId, conversationId, 0)).artifact;
-    const ensurePrepared = () => {
-        if (!session.prepared) return { succeeded: false, blocks: [], toolResult: JSON.stringify({ error: '请先调用 update_analysis_state 确认或修改本轮条件' }) };
-    };
     const sqlTool = {
         name: sqlQueryTool.name,
         definition: sqlQueryTool.definition,
         parseArguments: (v) => sqlQueryTool.parseArguments(v),
         execute: async (args, ctx) => {
-            const blocked = ensurePrepared();
-            if (blocked) return blocked;
             ctx.analysisContext = { state: structuredClone(session.state), memories: selectedMemories() };
             const output = await sqlQueryTool.execute(args, ctx);
             if (output.succeeded !== false) {
@@ -283,8 +277,6 @@ async function runCase(runtime, db, llmClient, datasourceId, fixture, evalCase) 
         definition: chartTool.definition,
         parseArguments: (v) => chartTool.parseArguments(v),
         execute: async (args, ctx) => {
-            const blocked = ensurePrepared();
-            if (blocked) return blocked;
             const a = await readEvidence(String(args.queryArtifactId));
             const mismatch = runtime.evidenceMismatch(a, session.state, generationId);
             if (a.isLimited || a.resultQuality?.warnings.some((w) => w.severity === 'blocking')) {

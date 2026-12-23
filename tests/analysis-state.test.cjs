@@ -22,7 +22,6 @@ function makeDeps(overrides = {}) {
         async fieldAllowed(field) {
             return ['orders.channel', 'orders.status', 'orders.city'].includes(field);
         },
-        async validateEvidence() {},
         ...overrides,
     };
 }
@@ -62,7 +61,6 @@ test('patchAnalysisState start_new_task creates new taskId and resets prior cond
     const base = newAnalysisState('conv-1', 1, '旧问题', 2);
     base.grain = 'month';
     base.filters = [{ field: 'orders.status', operator: 'eq', value: 'paid' }];
-    base.hypotheses = [{ id: 'h1', statement: '华东占比最高', status: 'supported', evidenceIds: ['art-1'] }];
 
     const next = await patchAnalysisState(
         base,
@@ -80,7 +78,7 @@ test('patchAnalysisState start_new_task creates new taskId and resets prior cond
     assert.equal(next.question, '新问题');
     assert.equal(next.grain, null);
     assert.deepEqual(next.filters, []);
-    assert.deepEqual(next.hypotheses, []);
+    assert.equal('hypotheses' in next, false);
 });
 
 test('patchAnalysisState validates timezone-aware half-open time ranges', async () => {
@@ -147,34 +145,7 @@ test('patchAnalysisState validates timezone-aware half-open time ranges', async 
     );
 });
 
-test('patchAnalysisState clears hypotheses when analysis conditions change and preserves them otherwise', async () => {
-    const current = newAnalysisState('conv-1', 1, '各渠道销售额', 1);
-    current.hypotheses = [{ id: 'h1', statement: 'App 渠道最高', status: 'supported', evidenceIds: ['art-1'] }];
-
-    const untouched = await patchAnalysisState(
-        current,
-        {
-            expectedRevision: 1,
-            reason: '补充待确认问题',
-            patch: { openQuestions: ['是否包含退款？'] },
-        },
-        makeDeps()
-    );
-    assert.equal(untouched.hypotheses.length, 1);
-
-    const changed = await patchAnalysisState(
-        untouched,
-        {
-            expectedRevision: 2,
-            reason: '增加渠道筛选',
-            patch: { filters: [{ field: 'orders.channel', operator: 'eq', value: 'app' }] },
-        },
-        makeDeps()
-    );
-    assert.deepEqual(changed.hypotheses, []);
-});
-
-test('patchAnalysisState validates memoryRefs, filters, and hypothesis evidence', async () => {
+test('patchAnalysisState validates memoryRefs, filters, and rejects removed hypotheses field', async () => {
     const current = newAnalysisState('conv-1', 1, '有效订单统计', 1);
 
     await assert.rejects(
@@ -200,33 +171,28 @@ test('patchAnalysisState validates memoryRefs, filters, and hypothesis evidence'
             current,
             {
                 expectedRevision: 1,
-                reason: '无证据确认假设',
-                patch: { hypotheses: [{ id: 'h1', statement: '增长 20%', status: 'supported', evidenceIds: [] }] },
+                reason: '废弃字段应被拒绝',
+                patch: { hypotheses: [{ id: 'h1', statement: '增长 20%', status: 'open', evidenceIds: [] }] },
             },
             makeDeps()
         ),
-        /已判断假设需要证据/
+        /hypotheses/
     );
 
-    const validatedIds = [];
     const next = await patchAnalysisState(
         current,
         {
             expectedRevision: 1,
-            reason: '绑定有效口径与假设',
+            reason: '绑定有效口径与筛选',
             patch: {
                 memoryRefs: [{ id: 'mem-1', version: 2 }],
-                hypotheses: [{ id: 'h1', statement: '增长 20%', status: 'supported', evidenceIds: ['art-1'] }],
+                filters: [{ field: 'orders.channel', operator: 'eq', value: 'app' }],
             },
         },
-        makeDeps({
-            async validateEvidence(id) {
-                validatedIds.push(id);
-            },
-        })
+        makeDeps()
     );
-    assert.deepEqual(validatedIds, ['art-1']);
     assert.equal(next.memoryRefs.length, 1);
+    assert.equal(next.filters.length, 1);
 });
 
 test('evidenceMismatch checks datasource, analysisContext, taskId, freshness, and condition signature', () => {

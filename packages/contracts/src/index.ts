@@ -79,7 +79,16 @@ export interface QueryPlanV1 {
 
 export type ResultQualitySeverity = 'info' | 'warning' | 'blocking';
 export interface ResultQualityWarningV1 {
-    code: 'RESULT_LIMITED' | 'TOOL_RESULT_TRUNCATED' | 'NULL_VALUES' | 'DUPLICATE_GRAIN' | 'JOIN_FANOUT_RISK' | 'TIMEZONE_ASSUMED' | 'EMPTY_RESULT';
+    code:
+        | 'RESULT_LIMITED'
+        | 'TOOL_RESULT_TRUNCATED'
+        | 'NULL_VALUES'
+        | 'DUPLICATE_GRAIN'
+        | 'JOIN_FANOUT_RISK'
+        | 'TIMEZONE_ASSUMED'
+        | 'EMPTY_RESULT'
+        | 'STATE_FILTER_UNAPPLIED'
+        | 'STATE_TIME_RANGE_UNAPPLIED';
     severity: ResultQualitySeverity;
     message: string;
     action: string;

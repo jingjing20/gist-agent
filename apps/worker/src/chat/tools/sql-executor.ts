@@ -12,6 +12,13 @@ import type { AgentColumnPolicy } from '../../database/schema.service';
 // Bound every result with an outer LIMIT, including queries with an existing LIMIT or UNION.
 const MAX_ROWS = 1000;
 
+export interface SqlPredicateSummary {
+    referencedTables: string[];
+    qualifiedPredicateColumns: string[];
+    unqualifiedPredicateColumns: string[];
+    hasPredicateClause: boolean;
+}
+
 export interface QueryResult {
     finalSql: string;
     columns: ArtifactColumnV1[];
@@ -20,6 +27,111 @@ export interface QueryResult {
     isLimited: boolean;
     sourceTables: string[];
     sourceFields: string[];
+    predicateSummary: SqlPredicateSummary;
+}
+
+function cleanIdentifier(value: unknown): string {
+    return String(value ?? '').replace(/["`]/g, '').toLowerCase();
+}
+
+function astColumnName(column: any): string {
+    return typeof column === 'string' ? column : String(column?.expr?.value ?? column?.value ?? '');
+}
+
+export function extractSqlPredicateSummary(ast: any): SqlPredicateSummary {
+    const referencedTables = new Set<string>();
+    const qualified = new Set<string>();
+    const unqualified = new Set<string>();
+    let hasPredicateClause = false;
+
+    const collectPredicateRefs = (node: any, aliases: Map<string, string>, ctes: Set<string>): void => {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) {
+            for (const item of node) collectPredicateRefs(item, aliases, ctes);
+            return;
+        }
+        if (node.type === 'select') {
+            walkSelect(node, aliases, ctes);
+            return;
+        }
+        if (node.type === 'column_ref') {
+            const col = cleanIdentifier(astColumnName(node.column));
+            if (!col || col === '*') return;
+            if (node.table) {
+                const rawTable = cleanIdentifier(node.table);
+                const resolved = aliases.get(rawTable) ?? rawTable;
+                qualified.add(`${resolved}.${col}`);
+                if (ctes.has(resolved)) unqualified.add(col);
+            } else {
+                unqualified.add(col);
+            }
+            return;
+        }
+        for (const item of Object.values(node)) collectPredicateRefs(item, aliases, ctes);
+    };
+
+    const collectSelectExprs = (node: any, aliases: Map<string, string>, ctes: Set<string>): void => {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) {
+            for (const item of node) collectSelectExprs(item, aliases, ctes);
+            return;
+        }
+        if (node.type === 'select') {
+            walkSelect(node, aliases, ctes);
+            return;
+        }
+        if (node.filter?.where) {
+            hasPredicateClause = true;
+            collectPredicateRefs(node.filter.where, aliases, ctes);
+        }
+        for (const [key, item] of Object.entries(node)) {
+            if (key !== 'filter') collectSelectExprs(item, aliases, ctes);
+        }
+    };
+
+    const walkSelect = (node: any, outerAliases: Map<string, string>, outerCtes: Set<string>): void => {
+        if (!node || typeof node !== 'object') return;
+        const ctes = new Set(outerCtes);
+        for (const cte of node.with ?? []) {
+            walkSelect(cte.stmt?.ast ?? cte.stmt, outerAliases, ctes);
+            const cteName = cleanIdentifier(cte.name?.value);
+            if (cteName) ctes.add(cteName);
+        }
+        const aliases = new Map(outerAliases);
+        for (const from of node.from ?? []) {
+            if (from.table) {
+                const tableName = cleanIdentifier(from.table);
+                const alias = cleanIdentifier(from.as || from.table);
+                if (alias && tableName) aliases.set(alias, tableName);
+                if (tableName && !ctes.has(tableName)) referencedTables.add(tableName);
+            }
+            if (from.expr) walkSelect(from.expr.ast ?? from.expr, aliases, ctes);
+            if (from.on) {
+                hasPredicateClause = true;
+                collectPredicateRefs(from.on, aliases, ctes);
+            }
+        }
+        if (node.where) {
+            hasPredicateClause = true;
+            collectPredicateRefs(node.where, aliases, ctes);
+        }
+        if (node.having) {
+            hasPredicateClause = true;
+            collectPredicateRefs(node.having, aliases, ctes);
+        }
+        collectSelectExprs(node.columns, aliases, ctes);
+        if (node._next) walkSelect(node._next, outerAliases, ctes);
+    };
+
+    const nodes = Array.isArray(ast) ? ast : [ast];
+    for (const node of nodes) walkSelect(node, new Map(), new Set());
+
+    return {
+        referencedTables: [...referencedTables].sort(),
+        qualifiedPredicateColumns: [...qualified].sort(),
+        unqualifiedPredicateColumns: [...unqualified].sort(),
+        hasPredicateClause,
+    };
 }
 
 @Injectable()
@@ -50,7 +162,7 @@ export class SqlExecutor {
         sql: string,
         allowedTables: string[] | 'ALL' = 'ALL',
         columnPolicies: AgentColumnPolicy[] = []
-    ): { astResult: any; parser: Parser; outputMasks: Map<string, AgentColumnPolicy> } {
+    ): { astResult: any; parser: Parser; outputMasks: Map<string, AgentColumnPolicy>; predicateSummary: SqlPredicateSummary } {
         const parser = new Parser();
         let astResult;
         try {
@@ -181,11 +293,11 @@ export class SqlExecutor {
                 throw new GenerationExecutionError('SQL_SECURITY_REJECTED', '脱敏字段不能用于筛选、排序、分组或关联');
             }
         }
-        return { astResult, parser, outputMasks };
+        return { astResult, parser, outputMasks, predicateSummary: extractSqlPredicateSummary(astResult.ast) };
     }
 
     private columnName(column: any): string {
-        return typeof column === 'string' ? column : String(column?.expr?.value ?? column?.value ?? '');
+        return astColumnName(column);
     }
 
     private validateTableScopes(value: any, allowed: Set<string>, inherited = new Set<string>()): void {
@@ -239,7 +351,7 @@ export class SqlExecutor {
         }
 
         if (signal?.aborted) throw signal.reason ?? new GenerationExecutionError('CANCELLED', '已取消');
-        const { astResult, parser, outputMasks } = this.validate(sql, allowedTables, columnPolicies);
+        const { astResult, parser, outputMasks, predicateSummary } = this.validate(sql, allowedTables, columnPolicies);
         let safeSql: string;
         try {
             safeSql = this.ensureLimit(astResult, parser);
@@ -262,6 +374,7 @@ export class SqlExecutor {
             isLimited,
             sourceTables,
             sourceFields,
+            predicateSummary,
         };
     }
 

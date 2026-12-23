@@ -4,6 +4,12 @@ import type { GenerationIdentity } from '../chat/generation.service';
 import { GenerationExecutionError } from '../chat/generation-errors';
 import { newAnalysisState } from './analysis-state';
 
+function sanitizePersistedState(raw: AnalysisState): AnalysisState {
+    const cloned = structuredClone(raw) as AnalysisState & { hypotheses?: unknown };
+    delete cloned.hypotheses;
+    return cloned;
+}
+
 export class AnalysisStateRepository {
     constructor(private readonly db: DatabaseService) {}
     private async owned(tx: { query(sql: string, params: unknown[]): Promise<any> }, g: GenerationIdentity) {
@@ -22,11 +28,11 @@ export class AnalysisStateRepository {
         return this.db.withTransaction(async (tx) => {
             await this.owned(tx, g);
             const [drafts] = await tx.query('SELECT state,memories FROM analysis_state_draft WHERE generation_id=?', [g.id]);
-            if (drafts.length) return { state: drafts[0].state as AnalysisState, memories: drafts[0].memories as DatasourceMemory[], memoryChanges: [] };
+            if (drafts.length) return { state: sanitizePersistedState(drafts[0].state as AnalysisState), memories: drafts[0].memories as DatasourceMemory[], memoryChanges: [] };
             const [rows] = await tx.query('SELECT revision,state FROM analysis_state WHERE conversation_id=?', [g.conversationId]);
             const base = rows[0]?.revision ?? 0;
             const previous = rows[0]?.state as AnalysisState | undefined;
-            const state = previous?.datasourceId === ds ? structuredClone(previous) : newAnalysisState(g.conversationId, ds, question);
+            const state = previous?.datasourceId === ds ? sanitizePersistedState(previous) : newAnalysisState(g.conversationId, ds, question);
             state.revision = base + 1;
             state.status = 'active';
             const memoryChanges: string[] = [];
@@ -36,7 +42,6 @@ export class AnalysisStateRepository {
                 return !!current;
             });
             if (memoryChanges.length) {
-                state.hypotheses = [];
                 state.openQuestions = [...memoryChanges, ...state.openQuestions].slice(0, 30);
             }
             await tx.execute('INSERT INTO analysis_state_draft(generation_id,conversation_id,base_revision,revision,state,memories) VALUES (?,?,?,?,?::jsonb,?::jsonb)', [
