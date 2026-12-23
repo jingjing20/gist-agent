@@ -16,6 +16,7 @@ export interface UserGenerationEvent extends SSEEvent {
     conversationId: string;
     messageId: string;
     sequence: number;
+    ephemeral?: boolean;
     status?: GenerationStatus;
 }
 
@@ -55,9 +56,30 @@ function getOrCreateAssistantMessage(conv: Conversation, messageId: string, now:
     return message;
 }
 
+const TERMINAL_GENERATION_STATUSES: ReadonlySet<GenerationStatus> = new Set(['completed', 'failed', 'cancelled']);
+
 export function applyGenerationEvent(ctx: StreamReconcileContext, event: UserGenerationEvent): 'applied' | 'duplicate' | 'gap' {
     const now = ctx.now ?? Date.now;
     const current = ctx.generations[event.generationId];
+    if (event.ephemeral) {
+        if (current && TERMINAL_GENERATION_STATUSES.has(current.status)) return 'duplicate';
+        const state = current ?? {
+            id: event.generationId,
+            conversationId: event.conversationId,
+            messageId: event.messageId,
+            status: 'running' as GenerationStatus,
+            sequence: 0,
+        };
+        if (state.status !== 'cancel_requested') state.status = 'running';
+        ctx.generations[event.generationId] = state;
+
+        const conv = ctx.conversations.find((c) => c.id === event.conversationId);
+        if (!conv) return 'applied';
+        const message = getOrCreateAssistantMessage(conv, event.messageId, now);
+        ctx.applyBlock(message, event);
+        conv.updatedAt = now();
+        return 'applied';
+    }
     if (current && event.sequence <= current.sequence) return 'duplicate';
     const state = current ?? {
         id: event.generationId,

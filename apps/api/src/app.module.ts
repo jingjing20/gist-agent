@@ -10,9 +10,11 @@ import { ChatModule } from './chat/chat.module';
 import { ConversationModule } from './conversation/conversation.module';
 import { DataSourceModule } from './datasource/datasource.module';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
+import { HealthController } from './health.controller';
 
 @Module({
     imports: [DatabaseModule, AuthModule, UserModule, LlmModule, ChatModule, ConversationModule, DataSourceModule, MemoryModule, AnalysisArtifactModule],
+    controllers: [HealthController],
     providers: [{ provide: APP_GUARD, useClass: JwtAuthGuard }],
 })
 export class AppModule {}

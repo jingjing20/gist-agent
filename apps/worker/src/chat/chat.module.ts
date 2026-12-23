@@ -5,6 +5,7 @@ import { ChatService } from './chat.service';
 import { GenerationService } from './generation.service';
 import { GenerationWorkerService } from './generation-worker.service';
 import { GenerationReliabilityService } from './generation-reliability.service';
+import { RetentionCleanupService } from './retention-cleanup.service';
 import { ZombieGenerationMonitorService } from './zombie-generation-monitor.service';
 import { SqlExecutor } from './tools/sql-executor';
 import { GenerateChartTool } from './tools/generate-chart.tool';
@@ -19,11 +20,13 @@ import { ArtifactRepository } from './artifact.repository';
         GenerationService,
         GenerationWorkerService,
         GenerationReliabilityService,
+        RetentionCleanupService,
         ZombieGenerationMonitorService,
         SqlExecutor,
         ArtifactRepository,
         SqlQueryTool,
         GenerateChartTool,
     ],
+    exports: [GenerationReliabilityService],
 })
 export class ChatModule {}

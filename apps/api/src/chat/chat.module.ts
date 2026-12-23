@@ -14,5 +14,6 @@ import { OutboxRelayService } from './outbox-relay.service';
         GenerationService,
         OutboxRelayService,
     ],
+    exports: [GenerationService],
 })
 export class ChatModule {}

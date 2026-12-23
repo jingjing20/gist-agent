@@ -1,5 +1,11 @@
 import { Injectable, OnApplicationShutdown } from '@nestjs/common';
 import { workerConfig } from '@gist/config';
+import {
+    REDIS_EVENT_RETENTION_MS,
+    REDIS_PUBLISH_EPHEMERAL_LUA,
+    REDIS_PUBLISH_EVENT_LUA,
+    type GenerationStreamEvent,
+} from '@gist/contracts';
 import Redis from 'ioredis';
 
 export interface GenerationPermit { token: string; keys: string[] }
@@ -8,6 +14,36 @@ export interface GenerationPermit { token: string; keys: string[] }
 export class GenerationReliabilityService implements OnApplicationShutdown {
   private readonly environment = workerConfig();
   private readonly redis = new Redis(this.environment.redisUrl, { maxRetriesPerRequest: 1 });
+
+  async ping(): Promise<string> {
+    return this.redis.ping();
+  }
+
+  async publishDurableEvent(userId: number, payload: GenerationStreamEvent): Promise<void> {
+    const ns = `${this.environment.eventKeyPrefix}:{${userId}}`;
+    await this.redis.eval(
+      REDIS_PUBLISH_EVENT_LUA,
+      4,
+      `${ns}:gen:${payload.generationId}:seq`,
+      `${ns}:gen:${payload.generationId}`,
+      `${ns}:user`,
+      `${ns}:event-dedupe:${payload.eventId}`,
+      JSON.stringify(payload),
+      String(REDIS_EVENT_RETENTION_MS),
+      String(payload.sequence)
+    );
+  }
+
+  async publishEphemeralEvent(userId: number, payload: GenerationStreamEvent): Promise<void> {
+    const ns = `${this.environment.eventKeyPrefix}:{${userId}}`;
+    await this.redis.eval(
+      REDIS_PUBLISH_EPHEMERAL_LUA,
+      1,
+      `${ns}:user`,
+      JSON.stringify(payload),
+      String(REDIS_EVENT_RETENTION_MS)
+    );
+  }
 
   async acquire(input: { generationId: string; userId: number; provider: string; token: string }): Promise<GenerationPermit | null> {
     const keys = [

@@ -274,7 +274,31 @@ export interface GenerationStreamEvent extends ConversationEvent {
     messageId: string;
     sequence: number;
     occurredAt: string;
+    ephemeral?: boolean;
 }
+
+export const REDIS_EVENT_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+export const REDIS_PUBLISH_EVENT_LUA = `
+local existing = redis.call('GET', KEYS[4])
+if existing then return tonumber(existing) end
+local sequence = tonumber(ARGV[3])
+local last = tonumber(redis.call('GET', KEYS[1]) or '0')
+if sequence <= last then return sequence end
+redis.call('XADD', KEYS[2], tostring(sequence) .. '-0', 'event', ARGV[1])
+redis.call('XADD', KEYS[3], '*', 'event', ARGV[1])
+redis.call('SET', KEYS[1], tostring(sequence), 'PX', ARGV[2])
+redis.call('SET', KEYS[4], tostring(sequence), 'PX', ARGV[2])
+redis.call('PEXPIRE', KEYS[2], ARGV[2])
+redis.call('PEXPIRE', KEYS[3], ARGV[2])
+return sequence
+`;
+
+export const REDIS_PUBLISH_EPHEMERAL_LUA = `
+redis.call('XADD', KEYS[1], '*', 'event', ARGV[1])
+redis.call('PEXPIRE', KEYS[1], ARGV[2])
+return 1
+`;
 
 export interface ConversationEventEmitter {
     send(event: ConversationEvent): void;
@@ -282,3 +306,4 @@ export interface ConversationEventEmitter {
 export * from './memory';
 export * from './schema-enrichment';
 export * from './column-policy';
+export * from './health';

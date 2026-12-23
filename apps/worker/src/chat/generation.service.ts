@@ -1,11 +1,12 @@
 import { promoteAnalysisDraft, enqueueGenerationEvent } from '@gist/database';
-import { Injectable } from '@nestjs/common';
-import type { GenerationErrorCode, GenerationStatus } from '@gist/contracts';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import type { GenerationErrorCode, GenerationStatus, GenerationStreamEvent } from '@gist/contracts';
 import { randomUUID } from 'crypto';
 import type OpenAI from 'openai';
 import { DatabaseService, type QueryRow } from '../database/database.service';
 import type { SSEEvent, SSEEmitter } from './tools/base-tool';
 import { GenerationExecutionError } from './generation-errors';
+import { GenerationReliabilityService } from './generation-reliability.service';
 import { TextEventBuffer } from './text-event-buffer';
 
 export interface GenerationIdentity {
@@ -34,10 +35,14 @@ export interface GenerationExecutionMetrics {
 /** Worker 独占的 generation 写入仓库与 Redis 事件发布器。 */
 @Injectable()
 export class GenerationService {
+    private readonly logger = new Logger(GenerationService.name);
     private readonly textBuffers = new Map<string, TextEventBuffer>();
     private readonly queues = new Map<string, Promise<void>>();
 
-    constructor(private readonly db: DatabaseService) {}
+    constructor(
+        private readonly db: DatabaseService,
+        @Optional() private readonly reliability?: GenerationReliabilityService
+    ) {}
 
     async candidate(id: string): Promise<(Omit<GenerationIdentity, 'writerToken'> & { status: GenerationStatus }) | null> {
         const rows = await this.db.query<QueryRow[]>(
@@ -208,7 +213,7 @@ export class GenerationService {
         terminal: SSEEvent,
         messageState?: { blocks: SSEEvent[]; llmMessages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] }
     ): Promise<boolean> {
-        return this.db.withTransaction(async (transaction) => {
+        const terminalPayload = await this.db.withTransaction(async (transaction) => {
             const [updated] = await transaction.execute(
                 `UPDATE generation SET status=?,error=?,error_code=?,updated_at=NOW(),completed_at=NOW(),writer_token=NULL
                   WHERE id=? AND (
@@ -217,7 +222,7 @@ export class GenerationService {
                   )`,
                 [status, error ?? null, errorCode ?? null, identity.id, identity.writerToken, identity.writerToken, status, identity.writerToken]
             );
-            if (updated.rowCount !== 1) return false;
+            if (updated.rowCount !== 1) return null;
             if (status === 'completed') await promoteAnalysisDraft(transaction, identity.id);
             const finalAnswer = status === 'completed' && messageState ? extractFinalAnswer(messageState.blocks) : null;
             if (messageState) {
@@ -239,13 +244,16 @@ export class GenerationService {
                 error ?? null,
                 identity.id,
             ]);
-            await enqueueGenerationEvent(transaction, identity, terminal);
-            return true;
+            return enqueueGenerationEvent(transaction, identity, terminal);
         });
+        if (!terminalPayload) return false;
+        await this.pushDurableBestEffort(identity.userId, terminalPayload);
+        return true;
     }
 
     async failQueued(id: string, error: string): Promise<void> {
-        await this.db.withTransaction(async (tx) => {
+        const payloads = await this.db.withTransaction(async (tx) => {
+            const emitted: Array<{ userId: number; payload: GenerationStreamEvent }> = [];
             const [updated] = await tx.execute(
                 `UPDATE generation SET status='failed',error=?,error_code='GENERATION_CAPACITY_UNAVAILABLE',completed_at=NOW(),updated_at=NOW()
                 WHERE id=? AND status='pending' AND writer_token IS NULL RETURNING id,user_id,conversation_id,response_message_id`,
@@ -253,18 +261,22 @@ export class GenerationService {
             );
             for (const row of updated.rows) {
                 await tx.execute("UPDATE conversation_turn SET status='failed',completed_at=NOW() WHERE generation_id=? AND status='pending'", [row.id]);
-                await enqueueGenerationEvent(
+                const payload = await enqueueGenerationEvent(
                     tx,
                     { id: row.id, userId: row.user_id, conversationId: row.conversation_id, messageId: row.response_message_id },
                     { type: 'done', status: 'failed', error, errorCode: 'GENERATION_CAPACITY_UNAVAILABLE' }
                 );
+                emitted.push({ userId: row.user_id, payload });
             }
+            return emitted;
         });
+        for (const item of payloads) await this.pushDurableBestEffort(item.userId, item.payload);
     }
 
     async failStale(timeoutMs: number): Promise<number> {
         const pendingTimeoutMs = Math.max(timeoutMs, Number(process.env.GENERATION_PENDING_TIMEOUT_MS) || 600_000);
-        return this.db.withTransaction(async (tx) => {
+        const payloads = await this.db.withTransaction(async (tx) => {
+            const emitted: Array<{ userId: number; payload: GenerationStreamEvent }> = [];
             const [updated] = await tx.execute(
                 `UPDATE generation SET
                 status=CASE WHEN status='cancel_requested' THEN 'cancelled' ELSE 'failed' END,
@@ -284,25 +296,63 @@ export class GenerationService {
                     row.id,
                 ]);
                 await tx.execute("UPDATE conversation_turn SET status=?,completed_at=NOW() WHERE generation_id=? AND status='pending'", [row.status, row.id]);
-                await enqueueGenerationEvent(
+                const payload = await enqueueGenerationEvent(
                     tx,
                     { id: row.id, userId: row.user_id, conversationId: row.conversation_id, messageId: row.response_message_id },
                     { type: 'done', status: row.status, error: row.error, errorCode: row.error_code }
                 );
+                emitted.push({ userId: row.user_id, payload });
             }
-            return updated.rows.length;
+            return emitted;
         });
+        for (const item of payloads) await this.pushDurableBestEffort(item.userId, item.payload);
+        return payloads.length;
     }
 
     private async publish(identity: GenerationIdentity, event: SSEEvent): Promise<void> {
-        await this.db.withTransaction(async (tx) => {
+        if (event.type === 'text_chunk') {
+            const payload: GenerationStreamEvent = {
+                ...event,
+                eventId: randomUUID(),
+                streamId: '0-0',
+                generationId: identity.id,
+                conversationId: identity.conversationId,
+                messageId: identity.messageId,
+                sequence: 0,
+                ephemeral: true,
+                occurredAt: new Date().toISOString(),
+            };
+            await this.pushEphemeralBestEffort(identity.userId, payload);
+            return;
+        }
+        const payload = await this.db.withTransaction(async (tx) => {
             const [owned] = await tx.query("SELECT 1 FROM generation WHERE id=? AND writer_token=? AND status IN ('starting','running') FOR UPDATE", [
                 identity.id,
                 identity.writerToken,
             ]);
             if (!owned.length) throw new GenerationExecutionError('WRITER_OWNERSHIP_LOST', '生成任务写入权已丢失');
-            await enqueueGenerationEvent(tx, identity, event);
+            return enqueueGenerationEvent(tx, identity, event);
         });
+        await this.pushDurableBestEffort(identity.userId, payload);
+    }
+
+    private async pushDurableBestEffort(userId: number, payload: GenerationStreamEvent): Promise<void> {
+        if (!this.reliability) return;
+        try {
+            await this.reliability.publishDurableEvent(userId, payload);
+        } catch (error) {
+            // OutboxRelayService guarantees eventual delivery from PostgreSQL when Redis is briefly unavailable.
+            this.logger.warn(`Fast-path durable event push skipped (eventId=${payload.eventId}): ${error instanceof Error ? error.message : error}`);
+        }
+    }
+
+    private async pushEphemeralBestEffort(userId: number, payload: GenerationStreamEvent): Promise<void> {
+        if (!this.reliability) return;
+        try {
+            await this.reliability.publishEphemeralEvent(userId, payload);
+        } catch (error) {
+            this.logger.warn(`Ephemeral text_chunk push skipped (generationId=${payload.generationId}): ${error instanceof Error ? error.message : error}`);
+        }
     }
 }
 

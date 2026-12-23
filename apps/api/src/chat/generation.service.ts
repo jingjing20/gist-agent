@@ -12,6 +12,10 @@ export class GenerationService implements OnModuleDestroy {
 
     constructor(private readonly db: DatabaseService) {}
 
+    async pingRedis(): Promise<string> {
+        return this.redis.ping();
+    }
+
     async createTurn(userId: number, conversationId: string, message: string, datasourceId: number | null, idempotencyKey: string, requestHash: string, reasoningEnabled: boolean) {
         const id = randomUUID();
         const requestMessageId = randomUUID();
@@ -175,7 +179,12 @@ export class GenerationService implements OnModuleDestroy {
         const contiguous = events.every((event: any, index) => event.sequence === after + index + 1);
         const terminal = ['completed', 'failed', 'cancelled'].includes(generation[0].status);
         const hasTerminalEvent = events.some((event: any) => event.type === 'done');
-        if (contiguous && (events.length || after === Number(generation[0].last_sequence)) && (!terminal || hasTerminalEvent)) {
+        const hasPersistedProse =
+            Array.isArray(generation[0].blocks) &&
+            generation[0].blocks.some(
+                (block: any) => block?.type === 'text' && !block?.analysis && typeof block?.content === 'string' && block.content.trim().length > 0
+            );
+        if (!hasPersistedProse && contiguous && (events.length || after === Number(generation[0].last_sequence)) && (!terminal || hasTerminalEvent)) {
             return { mode: 'events', events, lastSequence: events.at(-1)?.sequence ?? after };
         }
         return {

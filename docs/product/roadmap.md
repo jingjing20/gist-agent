@@ -87,7 +87,7 @@
 | **R2 分析引擎减负与 AST 条件核验** | 取消查数前强制独立一轮 `update_analysis_state` 阻塞，精简 `AnalysisState` 结构；在 `SqlExecutor / ResultQuality` 增加状态声明字段与 SQL AST 的一致性警告；拆解 `AnalysisRuntimeAdapter` 巨型闭包并移除 `visualOnly` / 语言流截留正则补丁 | 简单单表问数最少 2 轮模型调用即可完成（较现状减少至少 1 轮 RTT）；状态声明过滤列未出现在 SQL 时自动产出质量警告；`eval` 准确率不退化 | Analysis | 已完成 |
 | **R3 数据导入重构、物理 Schema 隔离与列策略闭环** | 抽离 `TableImportService`，补齐 `DATE / TIMESTAMPTZ / BOOLEAN / NUMERIC` 推断与 63 字节防碰撞列名算法；新建独立 `gist_data` Schema 存放分析表并收紧 `AGENT_DB_USER` 权限（物理隔离 `public` 平台表）；在表结构管理中开放列级 `allow / mask / deny` 配置及存量表迁移脚本 | 包含日期与布尔列的 CSV 导入后可直接执行 `DATE_TRUNC` 聚合；`AGENT_DB_USER` 直查 `public.app_user` 被 PG 权限层拒绝；前端可配置脱敏列并立即生效 | DataSource、Database | 已完成 |
 | **R4 业务口径（Memory）链路简化** | 废弃 `parseMemoryIntent` 复杂中文正则及对话前无事务直写正式库逻辑；统一收敛为 `propose_memory` 候选提议 + 所有者卡片确认/管理页直接维护 | 包含“记住”字样的复合提问不再产生非预期正式库写入或误切分；所有对话来源口径均经候选确认原子落库 | Memory、Analysis | 已完成 |
-| **R5 流式投递瘦身与存储生命周期清理** | 高频 `text_chunk` 改为直推 Redis Streams（保留工具边界快照与终态 Outbox 强一致）；新增过期 `outbox_event`、`generation_event` 与历史 `analysis_state_draft` 定时清理机制；完善 `/health` 数据库与 Redis 连通性探针 | 单轮长回答的 PG 写事务数下降 80% 以上；断线刷新恢复行为保持不变；历史事件与草稿按保留期自动回收 | Chat、Worker | 待启动 |
+| **R5 流式投递瘦身与存储生命周期清理** | 高频 `text_chunk` 改为直推 Redis Streams（保留工具边界快照与终态 Outbox 强一致）；新增过期 `outbox_event`、`generation_event` 与历史 `analysis_state_draft` 定时清理机制；完善 `/health` 数据库与 Redis 连通性探针 | 单轮长回答的 PG 写事务数下降 80% 以上；断线刷新恢复行为保持不变；历史事件与草稿按保留期自动回收 | Chat、Worker | 已完成 |
 
 ## 4. 产品能力演进规划（V1.1 数据智能增强）
 

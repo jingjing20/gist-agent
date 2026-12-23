@@ -1,7 +1,13 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { DatabaseService, QueryRow } from '../database/database.service';
-import { GENERATION_QUEUE_NAME, parseGenerationJob, parseGenerationTerminalOutboxPayload } from '@gist/contracts';
+import {
+    GENERATION_QUEUE_NAME,
+    REDIS_EVENT_RETENTION_MS,
+    REDIS_PUBLISH_EVENT_LUA,
+    parseGenerationJob,
+    parseGenerationTerminalOutboxPayload,
+} from '@gist/contracts';
 import { randomUUID } from 'crypto';
 import Redis from 'ioredis';
 
@@ -20,28 +26,13 @@ redis.call('PEXPIRE', KEYS[3], ARGV[2])
 return sequence
 `;
 
-const PUBLISH_EVENT_SCRIPT = `
-local existing = redis.call('GET', KEYS[4])
-if existing then return tonumber(existing) end
-local sequence = tonumber(ARGV[3])
-local last = tonumber(redis.call('GET', KEYS[1]) or '0')
-if sequence <= last then return sequence end
-redis.call('XADD', KEYS[2], tostring(sequence) .. '-0', 'event', ARGV[1])
-redis.call('XADD', KEYS[3], '*', 'event', ARGV[1])
-redis.call('SET', KEYS[1], tostring(sequence), 'PX', ARGV[2])
-redis.call('SET', KEYS[4], tostring(sequence), 'PX', ARGV[2])
-redis.call('PEXPIRE', KEYS[2], ARGV[2])
-redis.call('PEXPIRE', KEYS[3], ARGV[2])
-return sequence
-`;
-
 @Injectable()
 export class OutboxRelayService implements OnApplicationBootstrap, OnApplicationShutdown {
     private readonly logger = new Logger(OutboxRelayService.name);
     private readonly queue = new Queue(GENERATION_QUEUE_NAME, { connection: { url: process.env.REDIS_URL || 'redis://127.0.0.1:6379' } });
     private readonly redis = new Redis(process.env.REDIS_URL || 'redis://127.0.0.1:6379', { maxRetriesPerRequest: null });
     private readonly prefix = process.env.EVENT_KEY_PREFIX || 'gist-agent';
-    private readonly retentionMs = 24 * 60 * 60 * 1000;
+    private readonly retentionMs = REDIS_EVENT_RETENTION_MS;
     private timer?: NodeJS.Timeout;
     private running = false;
     private stopping = false;
@@ -145,7 +136,7 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnApplication
         if (!rows.length) return;
         const ns = `${this.prefix}:{${payload.userId}}`;
         await this.redis.eval(
-            PUBLISH_EVENT_SCRIPT,
+            REDIS_PUBLISH_EVENT_LUA,
             4,
             `${ns}:gen:${generationId}:seq`,
             `${ns}:gen:${generationId}`,

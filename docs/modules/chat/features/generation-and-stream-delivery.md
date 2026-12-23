@@ -26,9 +26,11 @@ slice: V0-baseline
   - 单用户并发活动任务上限由 `USER_GENERATION_CONCURRENCY_LIMIT`（默认 `5`）控制，超限返回 `429 Too Many Requests`。
 - **三级执行信号量**：Worker 认领任务前必须同时获得 Redis 全局（默认 `20`）、模型供应商（默认 `10`）与单用户（默认 `5`）三级带 TTL 租约；等待超过 `semaphoreWaitMs`（默认 `2000ms`）未获许可则抛出 `GENERATION_CAPACITY_UNAVAILABLE` 交由 BullMQ 指数退避重试（最多 5 次，耗尽后 `failQueued` 落为 `failed`）。
 - **单写者栅栏（`writer_token`）**：Worker 通过 `WHERE id = ? AND status = 'pending' AND writer_token IS NULL` 原子认领并写入随机 UUID `writer_token`；后续所有 `checkpointMessage`、事件入箱、Artifact 创建、状态草稿保存与 `finalize` 均必须在 SQL 条件中核验 `writer_token` 匹配，终结时将 `writer_token` 清为 `NULL`。
-- **双游标保序与去重**：
-  - `generation.last_sequence`（1..N 连续整数）：单任务内逻辑序号，受 `generation_event` 表 `UNIQUE(generation_id, sequence)` 约束；`OutboxRelayService` 仅在不存在更小未发布、非死信序号时才投递下一条事件，Redis Lua 脚本以 `eventId` 去重。
-  - `streamId`（`<ms>-<seq>`）：单用户 Redis Stream 物理游标，仅用于维持 SSE 增量读取位置。
+- **分层事件与双游标保序**：
+  - **持久事件（`!ephemeral`）**：除 `text_chunk` 外的结构化事件与终态 `done` 绑定任务内逻辑序号 `generation.last_sequence`（1..N 连续整数），受 `generation_event` 表 `UNIQUE(generation_id, sequence)` 约束；Worker 在 PG 提交后即刻调用共享幂等 Lua 脚本（`REDIS_PUBLISH_EVENT_LUA`）快路径推入 Redis Streams 以保持因果顺序，API `OutboxRelayService` 以 `eventId` 与 `sequence` 去重兜底重试。
+  - **瞬态正文块（`ephemeral: true`）**：`text_chunk` 经 `32ms` 合并后以 `sequence: 0` 直接写入单用户 Redis Stream（零 PG 写事务）；前端不对其做 `sequence` 跳号检测，任务达终态后自动忽略迟到的瞬态块。
+  - **`streamId`（`<ms>-<seq>`）**：单用户 Redis Stream 物理游标，统一承载持久事件与瞬态正文块并维持 SSE 增量读取位置。
+- **保留期与探针契约**：`RetentionCleanupService` 持有 PG 咨询锁定期分批清理超期（默认 `RETENTION_DAYS=7`）的已发布/死信 `outbox_event`、已终结 `generation_event` 与 `analysis_state_draft`；API `GET /api/health`（`@Public()`）与 Worker `GET /health` 并发执行 2 秒超时的 PG + Redis 连通性探针（正常 `200`，异常 `503`）。
 
 ## 4. 状态流转与异常处理
 
@@ -60,7 +62,7 @@ stateDiagram-v2
 | 用户主动取消 | API 更新为 `cancel_requested` | `CANCELLED` | Worker 500ms 轮询感知后中断执行栈，保留已产出部分内容，落为 `cancelled`（不提升本轮状态草稿） |
 | Worker 崩溃或失锁 | 心跳停止超过 `2 * leaseTtlMs`（默认 40s） | `WORKER_LOST` | `ZombieGenerationMonitorService` 清空 `writer_token`、标记 `failed` 并补发终态 `done` 事件；旧进程若苏醒因失锁无法再写入 |
 | 草稿提升冲突 | `finalize(completed)` 时 `analysis_state.revision != draft.base_revision` | `INTERNAL_ERROR` | 回滚 `completed` 事务，降级执行 `finalize('failed')`，提示用户重新发起分析 |
-| SSE 乱序或断连丢帧 | 前端收到 `event.sequence > local.sequence + 1` | 无（透明恢复） | 调用历史接口：若 PG 中后续事件连续（且终态含 `done`）则返回 `mode: 'events'` 逐条回放；否则返回 `mode: 'snapshot'` 直接覆盖 `message.content / blocks` |
+| SSE 乱序或断连丢帧 | 前端收到持久事件 `event.sequence > local.sequence + 1`（含本地未知任务） | 无（透明恢复） | 调用历史接口（未知任务从 `after_sequence=0` 拉取）：若 `message.blocks` 尚无非空正文块且 PG 后续事件连续（终态含 `done`）则返回 `mode: 'events'` 逐条回放；若已含正文块或事件不连续则返回 `mode: 'snapshot'` 直接覆盖 `message.content / blocks` |
 
 ## 5. 接口与数据变更
 
@@ -71,7 +73,8 @@ stateDiagram-v2
   - `GET /api/chat/generations/:id/events?after_sequence=<n>` -> `200 { mode: 'events', events, lastSequence } | { mode: 'snapshot', snapshot }`
   - `POST /api/chat/generations/:id/cancel` -> `200`
   - `POST /api/chat/generations/:id/retry` -> `201`（同 `POST /api/chat` 返回新四元组）
-- **数据表**：`generation`、`generation_attempt`、`generation_event`、`outbox_event`、`conversation_turn`、`message`（DDL 以 `packages/database/src/schema.ts` 为准）。
+  - `GET /api/health`（`@Public()`）与 Worker `GET /health` -> `200 { status: 'ok', process, checks }` / `503 { status: 'degraded', process, checks }`
+- **数据表**：`generation`、`generation_attempt`、`generation_event`、`outbox_event`、`conversation_turn`、`message`（DDL 与保留期清理索引以 `packages/database/src/schema.ts` 为准）。
 
 ## 6. AI 与工具契约
 
@@ -86,4 +89,4 @@ stateDiagram-v2
 
 ## 8. 待定事项
 
-无（现行 V0 基线已落地；已知的取消与写入栅栏竞态、未知任务首帧补洞与逐 Chunk 写放大改进已排入 Roadmap R1 与 R5，动手前将在对应切片修订本契约）。
+无（V0 基线与 R1、R5 治理重构均已落地，细项验收见 [R1](../../analysis/features/r1-correctness-security-and-race-fixes.md) 与 [R5](r5-stream-slimming-retention-and-health.md)）。

@@ -88,19 +88,23 @@ sequenceDiagram
     Worker->>Redis: 获取全局/供应商/用户三级并发租约
     Worker->>PG: claim(pending -> starting -> running, writer_token)
     loop Agent 工具循环与流式输出
-        Worker->>PG: 校验 writer_token + 递增 last_sequence + 写 generation_event & outbox(event)
-        Relay->>PG: 按序认领 outbox(event)
-        Relay->>Redis: Lua 去重 XADD 写入单用户 Stream
+        alt 持久控制/证据事件 (activity/sql/table/chart/error)
+            Worker->>PG: 校验 writer_token + 递增 last_sequence + 写 generation_event & outbox(event)
+            Worker->>Redis: 快路径幂等 Lua 推入单用户 Stream (OutboxRelay 兜底重试)
+        else 高频正文增量 (text_chunk, 32ms 合并)
+            Worker->>Redis: 直推 XADD 单用户 Stream (ephemeral=true, 零 PG 写入)
+        end
         Redis-->>API: XREAD BLOCK 推送帧
-        API-->>Web: SSE event (含 streamId 与 generation sequence)
+        API-->>Web: SSE event (含 streamId、sequence / ephemeral)
     end
     Worker->>PG: finalize 事务 (generation 终态 + promoteAnalysisDraft + message + turn + done 事件)
+    Worker->>Redis: 快路径幂等 Lua 推入 done 事件
 ```
 
 关键可靠性保障：
-- **写入权栅栏（Writer Fencing）**：Worker 认领任务时生成随机 `writer_token` 并每 5 秒续期数据库心跳与 Redis 信号量租约；每次写草稿、存 Artifact、写 `checkpoint`、发事件与 `finalize` 均在 SQL `WHERE` 条件核验 `writer_token`，杜绝网络分区或队列重投引发的双写脑裂。
-- **僵尸任务自动回收**：Worker 内置 `ZombieGenerationMonitorService`，自动将心跳超时的活动任务标记为 `failed (WORKER_LOST)`（若已请求取消则收敛为 `cancelled`），将长期滞留的排队任务超时关闭。
-- **客户端双游标恢复**：浏览器以 Redis `streamId` 作为 SSE 连接游标，以每个任务独立的 `sequence` 检测丢包；一旦发现跳号或页面刷新，立即调用 `/api/chat/sync` 与 `/api/chat/generations/:id/events` 进行精确事件补洞或消息快照降级恢复。
+- **写入权栅栏（Writer Fencing）**：Worker 认领任务时生成随机 `writer_token` 并每 5 秒续期数据库心跳与 Redis 信号量租约；每次写草稿、存 Artifact、写 `checkpoint`、发持久事件与 `finalize` 均在 SQL `WHERE` 条件核验 `writer_token`，杜绝网络分区或队列重投引发的双写脑裂。
+- **僵尸回收、保留期清理与健康探针**：Worker 内置 `ZombieGenerationMonitorService` 回收失联/超时任务，内置 `RetentionCleanupService`（基于 PG 咨询锁）定期分批清理超期已发布/死信 `outbox_event` 及已终结 `generation_event` / `analysis_state_draft`；API `GET /api/health`（公开）与 Worker `GET /health` 提供 2 秒超时的 PostgreSQL 与 Redis 真实连通性探针。
+- **客户端双游标恢复**：浏览器以 Redis `streamId` 作为 SSE 连接游标，对持久事件按独立 `sequence` 检测丢包，对 `ephemeral: true` 的 `text_chunk` 直接追加渲染并在终态后忽略迟到块；发生跳号或页面刷新时调用 `/api/chat/sync` 与 `/api/chat/generations/:id/events` 按阶段返回事件增量或权威 `message.blocks` 快照恢复。
 
 ## 5. AI 分析引擎与确定性安全边界
 
@@ -116,12 +120,6 @@ Worker 内部严禁模型直接操作数据库或自由拼装前端图表数据�
    - 物理只读会话：`AGENT_DB_USER` + `BEGIN READ ONLY` + `SET LOCAL search_path = gist_data` + `15s statement_timeout`。
 4. **证据门槛与反幻觉约束**：模型只能收到最多 16,000 字符的行预览，全量结果存入 `query_artifact`；`generate_chart` 只接受 `queryArtifactId` 与轴字段名，由服务端校验字段存在性与数值类型，且当结果被截断（`isLimited`）或存在阻断性质量问题时直接拒绝出图。
 
-## 6. 现存架构债务摘要（待治理）
+## 6. 架构治理与后续演进
 
-当前代码库虽已跑通完整业务闭环并具备扎实的并发锁基础，但在前期探索中积累了五类需要按切片收敛的设计问题（详细诊断与改造方案见 [产品迭代路线](../product/roadmap.md#2-现存核心设计问题诊断与改造方案)）：
-
-1. **状态更新仪式过重且与 SQL 脱节**：每次查询前强制独立一轮调用 `update_analysis_state`，平白增加一轮 LLM 往返延迟，却未利用 AST 核验 SQL 是否真正落实了所声明的时间与过滤条件；`AnalysisRuntimeAdapter`（409 行）闭包过重。
-2. **正则补丁泛滥**：用正则提取首个 `LIMIT` 判断截断（存在子查询 `LIMIT` 误杀正常 Top-N 绘图的 Bug）、用正则猜测用户是否“只要图不要字”、用正则拦截英文流式前缀、用 20 行正则猜测“请记住”直写正式库。
-3. **文件导入层错位且类型推断失真**：Controller 内同步内存解析 20MB 文件，类型推断仅识别整数/浮点数，把所有日期与布尔列全部降级为 `TEXT`，且所有上传物理表与平台表混居 `public` Schema。
-4. **逐 Token/Chunk 级 PG 事务写放大与历史无限膨胀**：每个流式文本块都触发 PG 行锁事务 + Outbox 轮询，且 `generation_event` / `outbox_event` / `analysis_state_draft` 无过期清理策略。
-5. **契约细节漏洞**：消息列表接口泄露内部 `llm_messages`，`getSchemaDetail` 漏传 `masked` 标记导致模型盲踩安全红线，API 与 Worker 存在重复的 `SchemaService`，缺少一键 `pnpm check` 与真实模型 `eval` 门禁。
+V1.0 稳定化阶段的六项架构治理切片（R0–R5：验证底座与共享 Schema 收拢、正确性与安全竞态修复、分析引擎减负与 AST 条件核验、导入类型推断与 `gist_data` 物理隔离及列策略闭环、业务口径链路简化、流式投递瘦身与保留期清理及健康探针）已全部落地。下一阶段（V1.1 数据智能增强：表级数据画像、口径按表关联预召回、导入预览与 CSV 导出）规划见 [产品迭代路线](../product/roadmap.md#4-产品能力演进规划v11-数据智能增强)。

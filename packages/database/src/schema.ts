@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS generation (
 );
 CREATE INDEX IF NOT EXISTS idx_generation_user_status ON generation(user_id,status);
 CREATE INDEX IF NOT EXISTS idx_generation_writer_heartbeat ON generation(status,writer_heartbeat_at);
+CREATE INDEX IF NOT EXISTS idx_generation_completed_at ON generation(completed_at) WHERE completed_at IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uk_generation_user_idempotency ON generation(user_id,idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uk_generation_conversation_active ON generation(conversation_id) WHERE status IN ('pending','starting','running','cancel_requested');
       CREATE TABLE IF NOT EXISTS outbox_event (
@@ -84,6 +85,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_generation_conversation_active ON generatio
         published_at TIMESTAMPTZ, last_error TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS idx_outbox_pending ON outbox_event(next_attempt_at, created_at) WHERE published_at IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_outbox_retention ON outbox_event(published_at) WHERE published_at IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_outbox_generation_sequence
         ON outbox_event(aggregate_id, ((payload->>'sequence')::bigint))
         WHERE type='generation.event' AND published_at IS NULL AND dead_lettered_at IS NULL;

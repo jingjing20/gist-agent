@@ -12,20 +12,21 @@ status: accepted
 
 ## 2. 决策
 
-采用 **PostgreSQL 事务性发件箱（`outbox_event`）+ 持久化事件表（`generation_event`）+ Redis Streams** 的双层投递架构：
+采用 **控制面 PostgreSQL Outbox 强一致 + 高频正文直推 Redis Streams** 的分层投递架构：
 
-1. **原子入箱**：
+1. **原子入箱与快路径保序**：
    - API `createTurn` 在写入 `message`、`generation`、`conversation_turn` 的同一 PG 事务内插入 `outbox_event (type = 'generation.enqueue')`。
-   - Worker 每次发布事件及 `finalize` 写入终态 `done` 时，在校验 `writer_token` 并递增 `generation.last_sequence` 的同一 PG 事务内写入 `generation_event`（供历史精确补洞）与 `outbox_event (type = 'generation.event')`。
-2. **有序幂等中继（`OutboxRelayService`）**：
-   - API 进程使用 `FOR UPDATE SKIP LOCKED` 批量认领待投递记录；针对 `generation.event` 增加前序未发布序号存在性检查，确保同一任务的事件按 `sequence` 严格升序写入 Redis。
-   - BullMQ 以 `generationId` 作为 `jobId` 去重；Redis Streams 通过 Lua 脚本按 `eventId` 去重写入单用户聚合流，支持单条 SSE 连接承载该用户多会话并发消息。
-   - 投递失败按指数退避重试，载荷格式损坏（`INVALID_*`）自动隔离至 `dead_lettered_at` 死信标记。
+   - Worker 发布持久控制/证据事件（`analysis_activity / sql / table / chart / error / done` 等非 `text_chunk` 事件）及 `finalize` 写入终态 `done` 时，在校验 `writer_token` 并递增 `generation.last_sequence` 的同一 PG 事务内写入 `generation_event` 与 `outbox_event (type = 'generation.event')`；PG 提交后立即在同任务串行队列内尝试调用共享幂等 Lua 脚本（`REDIS_PUBLISH_EVENT_LUA`，按 `eventId` 与 `sequence` 双重去重）推送至 Redis Streams，确保与后续 `text_chunk` 的严格因果顺序。
+2. **高频正文直推（Ephemeral）**：
+   - 纯文本增量 `text_chunk` 经 `TextEventBuffer`（`32ms` 合并窗口）后不写 PostgreSQL，直接通过 `REDIS_PUBLISH_EPHEMERAL_LUA` 写入单用户聚合流（`ephemeral: true, sequence: 0`）；权威正文随工具边界 `checkpoint` 与终态 `finalize` 落盘，补洞请求在 `message.blocks` 含正文块时自动返回 `mode: 'snapshot'` 对齐。
+3. **有序幂等中继与保留期回收**：
+   - API `OutboxRelayService` 使用 `FOR UPDATE SKIP LOCKED` 批量认领待投递记录；针对 `generation.event` 复用与 Worker 完全相同的 `REDIS_PUBLISH_EVENT_LUA`——Redis 正常时命中去重键直接标记已发布，Worker 推流遇 Redis 瞬断时自动完成指数退避重试补发；载荷损坏（`INVALID_*`）隔离至 `dead_lettered_at`。
+   - Worker `RetentionCleanupService` 通过 PG 事务咨询锁定期分批清理超过保留期（默认 7 天）的已发布/死信 `outbox_event`、已终结任务的 `generation_event` 与 `analysis_state_draft`，不影响永久保留的 `message` 与 `query_artifact`。
 
 ## 3. 权衡与代价
 
-- **收益**：彻底消除了 PG 与 Redis 之间的双写不一致窗口；客户端具备“Redis Stream 实时游标 + PG `generation_event` 精确补洞 + `message.blocks` 快照兜底”三级容灾能力。
-- **代价（已识别待优化项）**：当前将这一重型强一致机制不加区分地应用到了每一个高频 `text_chunk` 文本碎片上，导致单次流式回答产生数十次 PG 行锁写事务以及最高 250ms 的轮询搬运延迟，同时 `outbox_event` 与 `generation_event` 缺少自动归档清理。后续将在 [Roadmap R5](../product/roadmap.md) 中保留任务入队、关键结构化节点与终态的 Outbox 强一致，而将高频纯文本 `text_chunk` 分离为直推 Redis Streams。
+- **收益**：既消除了 PG 与 Redis 在任务入队和关键证据/终态上的双写不一致窗口，又避免了逐 Chunk 写 PG 带来的行锁写放大与轮询延迟；客户端保留“Redis Stream 实时游标 + PG `generation_event` 前置精确补洞 + `message.blocks` 快照兜底”三级容灾能力，且日志表容量可控。
+- **代价**：当流式输出正文期间发生 Redis 瞬断时，客户端在断线窗口内可能暂时少看部分中间字块，但权威正文仍会在 `checkpoint` / 终态 `done` 拉取时完整恢复，不丢失数据。
 
 ## 4. 关联文档
 

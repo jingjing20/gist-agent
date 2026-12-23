@@ -21,7 +21,7 @@
 | 数据源与 Schema（DataSource） | [datasource/overview.md](modules/datasource/overview.md) | 数据源三级权限、CSV/Excel 导入建表、列注释 AI 增强、列访问策略、首页推荐问题 | `approved` |
 | 会话与流式交付（Chat） | [chat/overview.md](modules/chat/overview.md) | 会话与消息管理、Generation 生命周期、写入权租约、Outbox -> Redis Streams -> SSE 实时流与补洞 | `approved` |
 | 分析引擎与证据（Analysis） | [analysis/overview.md](modules/analysis/overview.md) | 单循环 AnalysisAgent、上下文预算装配、只读 SQL AST 执行器、结果质量评估、Query/Chart Artifact 与追问推荐 | `approved` |
-| 业务口径与记忆（Memory） | [memory/overview.md](modules/memory/overview.md) | 数据源级正式记忆、版本历史、对话记忆意图与模型候选确认、轮次固定快照召回 | `approved` |
+| 业务口径与记忆（Memory） | [memory/overview.md](modules/memory/overview.md) | 数据源级正式记忆、版本历史、模型候选提议确认、轮次固定快照召回 | `approved` |
 
 ## L3 · 功能与核心机制详细设计
 
@@ -36,6 +36,7 @@
 | 分析引擎与证据 | R2 | [分析引擎减负与 AST 条件核验](modules/analysis/features/r2-analysis-engine-simplification-and-ast-check.md) | `approved` |
 | 数据源与 Schema | R3 | [数据导入重构、物理 Schema 隔离与列策略管理闭环](modules/datasource/features/r3-table-import-schema-isolation-and-column-policy.md) | `approved` |
 | 业务口径与记忆 | R4 | [业务口径（Memory）链路简化](modules/memory/features/r4-memory-pipeline-simplification.md) | `approved` |
+| 会话与流式交付 | R5 | [流式投递瘦身、存储生命周期清理与 `/health` 探针](modules/chat/features/r5-stream-slimming-retention-and-health.md) | `approved` |
 
 ## ADR · 架构决策记录
 

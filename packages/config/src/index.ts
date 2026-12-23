@@ -80,6 +80,8 @@ export interface WorkerConfig {
     globalConcurrency: number;
     providerConcurrency: number;
     userConcurrency: number;
+    retentionDays: number;
+    retentionCleanupIntervalMs: number;
 }
 
 export function workerConfig(): WorkerConfig {
@@ -95,6 +97,8 @@ export function workerConfig(): WorkerConfig {
         globalConcurrency: numberEnv('GENERATION_GLOBAL_CONCURRENCY', 20),
         providerConcurrency: numberEnv('GENERATION_PROVIDER_CONCURRENCY', 10),
         userConcurrency: numberEnv('USER_GENERATION_CONCURRENCY_LIMIT', 5),
+        retentionDays: Math.max(1, Math.floor(numberEnv('RETENTION_DAYS', 7))),
+        retentionCleanupIntervalMs: Math.max(60_000, Math.floor(numberEnv('RETENTION_CLEANUP_INTERVAL_MS', 3_600_000))),
     };
 }
 
