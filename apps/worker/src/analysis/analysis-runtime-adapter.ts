@@ -20,7 +20,6 @@ import type { AnalysisSession } from './analysis-tools';
 import { createAnalysisToolset } from './analysis-toolset';
 import { reduceBlockEvent, shouldEmitBlockEvent } from './event-block-reducer';
 import { buildFollowUpContext, generateSuggestions, type SuggestionDiagnostic } from './follow-up-suggestions';
-import { prepareConversationMemory } from './prepare-conversation-memory';
 
 @Injectable()
 export class AnalysisRuntimeAdapter {
@@ -74,19 +73,6 @@ export class AnalysisRuntimeAdapter {
         const catalog = await this.schema.getSchemaCatalogSummary(g.datasourceId, g.userId);
         const memoriesRepository = new MemoryRepository(this.db);
         const states = new AnalysisStateRepository(this.db);
-
-        const memoryNotice = await prepareConversationMemory(memoriesRepository, {
-            userId: g.userId,
-            datasourceId: catalog.datasourceId,
-            generationId: g.id,
-            writerToken: g.writerToken,
-            requestMessageId: g.requestMessageId,
-            message: input.message,
-        });
-        if (memoryNotice) {
-            emit({ type: 'memory_notice', memoryNotice });
-            await input.checkpoint();
-        }
 
         const draft = await states.begin(g, catalog.datasourceId, input.message, await memoriesRepository.snapshot(g.userId, catalog.datasourceId));
         const session: AnalysisSession = { ...draft, observed: new Map(), loadedSchema: new Map() };
@@ -162,7 +148,6 @@ export class AnalysisRuntimeAdapter {
                     catalog,
                     history,
                     evidenceIndex,
-                    memoryNotice,
                     generationId: g.id,
                     schemaContextVersion: g.schemaContextVersion,
                     timeAnchor: anchor,

@@ -31,10 +31,3 @@ export interface RelatedMemory {
     memory: DatasourceMemory;
     reason: 'same_name' | 'same_content' | 'similar_content';
 }
-
-export interface MemoryNotice {
-    status: 'saved' | 'pending' | 'review_required' | 'not_saved';
-    datasourceId: number;
-    message: string;
-    memory?: DatasourceMemory;
-}

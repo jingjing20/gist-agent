@@ -323,16 +323,15 @@ test('R2: reduceBlockEvent, buildAnalysisContext, and legacy hypotheses strippin
         },
         selectedMemories: [],
         session,
-        catalog: { datasourceId: 1, tables: [{ schema: 'public', name: 'orders', displayName: '订单表' }] },
+        catalog: { datasourceId: 1, tables: [{ schema: 'gist_data', name: 'orders', displayName: '订单表' }] },
         history: [{ id: 't1', question: '上轮问题', answer: '上轮结论' }],
         evidenceIndex: { items: [], nextOffset: null },
-        memoryNotice: null,
         generationId: 'gen-1',
         schemaContextVersion: 'v1',
         timeAnchor: '2026-02-01T00:00:00.000Z',
         model: 'test-model',
     });
-    assert.equal(built.snapshot.promptPolicy, 'analysis-core-v4');
+    assert.equal(built.snapshot.promptPolicy, 'analysis-core-v5');
     assert.equal(built.snapshot.toolset, 'analysis-tools-v5');
     assert.deepEqual(built.snapshot.turnIds, ['t1']);
     assert.ok(built.messages.some((m) => m.role === 'user' && String(m.content).includes('<untrusted-analysis-data>')));

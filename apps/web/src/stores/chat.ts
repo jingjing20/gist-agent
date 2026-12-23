@@ -259,7 +259,6 @@ export const useChatStore = defineStore('chat', () => {
             display: event.display,
             conversationId: event.conversationId,
             analysis: event.analysis,
-            memoryNotice: event.memoryNotice,
             type: event.type,
             content: event.content,
             columns: event.columns,

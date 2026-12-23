@@ -11,11 +11,6 @@ export class MemoryError extends Error {
         super(message);
     }
 }
-export class MemoryReviewRequired extends MemoryError {
-    constructor() {
-        super(409, '发现同名或相似记忆，请核对是否重复或口径冲突后确认。');
-    }
-}
 export function positiveInteger(value: unknown): number {
     if ((typeof value !== 'number' && typeof value !== 'string') || !/^[1-9]\d*$/.test(String(value)) || !Number.isSafeInteger(Number(value)))
         throw new MemoryError(400, '版本或 ID 必须为正整数');
@@ -160,22 +155,6 @@ export class MemoryRepository {
         ]);
         const rows = await s.query(`${SELECT} WHERE d.id=? AND r.version=?`, [id, version]);
         return record(rows[0]);
-    }
-    /** An explicit user instruction is saved once per source message. */
-    async rememberFromConversation(user: number, ds: number, sourceMessageId: string, body: unknown) {
-        memoryId(sourceMessageId);
-        const content = validateMemory(body);
-        return this.transaction(async (session) => {
-            await this.authorize(session, ds, user, true);
-            const existing = await session.query(`${SELECT} WHERE d.datasource_id=? AND r.source_message_id=?`, [ds, sourceMessageId]);
-            if (existing.length) {
-                const current = await session.query(`${SELECT} WHERE d.id=? AND r.version=d.version`, [existing[0].id]);
-                return record(current[0]);
-            }
-            const active = await session.query(`${SELECT} WHERE d.datasource_id=? AND d.status='active' AND r.version=d.version ORDER BY d.id`, [ds]);
-            if (relatedMemories(content, active.map(record)).length) throw new MemoryReviewRequired();
-            return this.save(session, user, ds, content, undefined, undefined, sourceMessageId);
-        });
     }
     async create(user: number, ds: number, body: unknown) {
         positiveInteger(ds);

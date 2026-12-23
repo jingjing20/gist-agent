@@ -27,9 +27,8 @@ module: memory
    - 数据源所有者可直接新建、按 `expectedVersion` 乐观锁编辑或软删除（`status = 'deleted'`）正式口径。
    - 编辑前前端可调用 `POST /api/memories/related` 计算同名、同内容或相似度 `>= 0.55` 的既有活跃口径（最多 5 条），辅助人工排查重复或矛盾定义。
 2. **对话内口径捕获与候选确认**：
-   - **前置显式意图分流（现状实现，`prepareConversationMemory`）**：分析启动前用正则匹配以“记住……”开头的用户消息；若边界清晰、不含复合查询指令且不含“修改/改成”等变更词，若当前用户恰好是数据源所有者则直接写入正式记忆（`source = 'conversation'`），否则降级创建 `pending` 候选或返回 `review_required` 交由模型处理。
-   - **模型提炼候选（`ProposeMemoryTool`）**：模型在对话中识别到可复用口径时调用 `propose_memory`（绝无直接修改或删除正式记忆的工具能力），写入 `datasource_memory_candidate`。
-   - **所有者卡片决策（`CandidateController`）**：仅当所属 `generation.status = 'completed'` 后，数据源所有者可在回答下方候选卡片中选择“确认保存”（支持编辑文本或指定替换既有 `memoryId + expectedMemoryVersion`）、“拒绝”或“仅本次使用”（拒绝候选并自动发送一条临时口径追问）。
+   - **模型统一提炼候选（`ProposeMemoryTool`）**：对话中一切长期业务口径沉淀（含用户显式要求“记住……”或“修改口径……”以及模型提炼的可复用规则）统一由模型调用 `propose_memory` 写入 `datasource_memory_candidate`；分析启动前不再做正则抢先直写，模型绝无直接创建、修改或删除正式记忆的工具能力。
+   - **所有者卡片决策（`CandidateController`）**：仅当所属 `generation.status = 'completed'` 后，数据源所有者可在回答下方候选卡片中选择“编辑并保存”（内置 `POST /api/memories/related` 相似口径校验与替换既有 `memoryId + expectedMemoryVersion` 选项）、“放弃保存”或“仅本次使用”（拒绝候选并自动发送一条临时口径追问）；任务失败或取消时候选不可见且正式库零副作用。
 
 ### 2.3 轮次固定快照召回
 
@@ -47,9 +46,8 @@ module: memory
 
 - **与 Analysis 证据链绑定**：模型选用的口径以 `{ id, version }` 记录进 `AnalysisState.memoryRefs`，并在每次 SQL 执行落库时连同口径全文快照写入 `query_artifact.analysis_context.memories`；当后续轮次口径版本升级导致 `conditionSignature` 变化时，旧证据自动被识别为条件不匹配，触发重新查询。
 
-## 5. 现存设计问题与演进方向（对应 Roadmap R4 / V1.1-2）
+## 5. 现存设计问题与演进方向（对应 Roadmap V1.1-2）
 
-1. **`parseMemoryIntent` 正则直写逻辑复杂且破坏事务边界（R4）**：`packages/database/src/memory-policy.ts` 用多层中文正则拆分“记住……另外帮我查……”，既容易误判自然语言边界，又在分析尚未完成前直接落库正式口径（任务失败或取消无法回滚），与候选确认机制形成双轨冗余。R4 切片将废除前置正则直写，统一收敛为模型 `propose_memory` 候选 + 人工一键确认。
-2. **口径规模增长后的翻页召回瓶颈（V1.1-2）**：首屏目录仅注入前 20 条口径摘要（截断至 200 字），缺少按表关联或全文检索预召回能力。
+1. **口径规模增长后的翻页召回瓶颈（V1.1-2）**：首屏目录仅注入前 20 条口径摘要（截断至 200 字），缺少按表关联或全文检索预召回能力。
 
-上游：[产品概要设计](../../product/overview.md)、[全局技术架构](../../architecture/overview.md)、[产品迭代路线](../../product/roadmap.md)。
+上游：[产品概要设计](../../product/overview.md)、[全局技术架构](../../architecture/overview.md)、[产品迭代路线](../../product/roadmap.md)。详细设计见 [R4 业务口径（Memory）链路简化](features/r4-memory-pipeline-simplification.md)。

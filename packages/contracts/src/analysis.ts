@@ -1,9 +1,9 @@
 /** Sole active analysis runtime. Persist these versions on each generation. */
 export const ANALYSIS_RUNTIME_VERSIONS = {
-    promptPolicy: 'analysis-core-v4',
+    promptPolicy: 'analysis-core-v5',
     toolset: 'analysis-tools-v5',
     contextPolicy: 'analysis-context-v3',
-    memoryPolicy: 'datasource-memory-v2',
+    memoryPolicy: 'datasource-memory-v3',
     schemaContext: 'schema-context-v4',
 } as const;
 

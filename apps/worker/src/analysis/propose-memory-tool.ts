@@ -9,7 +9,8 @@ export class ProposeMemoryTool implements Tool {
         type: 'function',
         function: {
             name: this.name,
-            description: '从用户对话中提炼可复用的长期记忆候选。此工具不会直接保存；成功任务后由用户查看完整文本并确认。不得将查询结果或未经验证的推断当作业务事实。',
+            description:
+                '将对话中用户明确要求记住或提炼出的可复用长期业务口径（含修改已有口径）提交为待确认候选。此工具不会直接写入正式库；任务成功后由数据源创建者在候选卡片核对并确认保存。不得将本轮查询请求、查询结果或未经验证的推断写入候选。',
             parameters: {
                 type: 'object',
                 additionalProperties: false,

@@ -21,7 +21,6 @@ export interface BuildAnalysisContextInput {
     catalog: SchemaCatalogSummaryV1;
     history: AnalysisHistoryTurn[];
     evidenceIndex: unknown;
-    memoryNotice: unknown;
     generationId: string;
     schemaContextVersion: string;
     timeAnchor: string;
@@ -35,7 +34,7 @@ export interface BuiltAnalysisContext {
 }
 
 export function buildAnalysisContext(input: BuildAnalysisContextInput): BuiltAnalysisContext {
-    const { session, catalog, history, evidenceIndex, memoryNotice, generationId } = input;
+    const { session, catalog, history, evidenceIndex, generationId } = input;
     const extras: ContextCandidate[] = [
         {
             id: 'analysis-data',
@@ -48,7 +47,6 @@ export function buildAnalysisContext(input: BuildAnalysisContextInput): BuiltAna
                     content: buildAnalysisData(input.snapshot, input.selectedMemories, {
                         ...session.state,
                         memoryChanges: session.memoryChanges,
-                        memoryAction: memoryNotice,
                         observedEvidence: [...session.observed.values()].map((artifact) => ({
                             id: artifact.id,
                             queriedAt: artifact.createdAt,
