@@ -13,7 +13,7 @@ function createStubDb(fixture = {}) {
             {
                 id: 10,
                 datasource_id: 1,
-                schema_name: 'public',
+                schema_name: 'gist_data',
                 table_name: 'orders',
                 display_name: '订单表',
                 description: '电商订单明细',
@@ -48,7 +48,8 @@ function createStubDb(fixture = {}) {
                 return policies;
             }
             if (sql.includes('FROM information_schema.columns')) {
-                const requested = new Set(params);
+                assert.equal(params[0], 'gist_data');
+                const requested = new Set(params.slice(1));
                 return schemaRows.filter((row) => requested.has(row.TABLE_NAME));
             }
             throw new Error(`Unexpected SQL in stub: ${sql}`);
@@ -103,13 +104,13 @@ test('SchemaCatalogService builds catalog summary and table detail while respect
     const summary = await service.getSchemaCatalogSummary(null, 7);
     assert.deepEqual(summary, {
         datasourceId: 1,
-        tables: [{ schema: 'public', name: 'orders', displayName: '订单表', description: '电商订单明细' }],
+        tables: [{ schema: 'gist_data', name: 'orders', displayName: '订单表', description: '电商订单明细' }],
     });
 
     const detail = await service.getSchemaDetail(null, 7, 'orders');
     assert.deepEqual(detail, {
         datasourceId: 1,
-        schema: 'public',
+        schema: 'gist_data',
         table: 'orders',
         columns: [
             { name: 'order_id', type: 'bigint', description: '订单号' },

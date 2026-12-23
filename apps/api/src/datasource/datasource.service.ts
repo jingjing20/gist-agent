@@ -1,5 +1,6 @@
+import type { ImportColumnType, ImportedColumnSummary } from '@gist/contracts';
 import type { TransactionConnection } from '@gist/database';
-import { quoteIdentifier } from '@gist/database';
+import { DATA_SCHEMA, quoteIdentifier } from '@gist/database';
 import { Injectable, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { QueryRow as RowDataPacket } from '../database/database.service';
@@ -26,6 +27,7 @@ export interface DataSourceTable {
     created_by?: number | null;
     creator_name?: string | null;
     created_at: string;
+    columns?: ImportedColumnSummary[];
 }
 
 /**
@@ -134,8 +136,8 @@ export class DataSourceService {
             if (!rows.length) throw new NotFoundException('数据源不存在');
             if (rows[0].is_local) throw new BadRequestException('默认本地库不可删除');
             if (rows[0].created_by !== userId) throw new ForbiddenException('仅创建人可删除');
-            const [tables] = await tx.query<RowDataPacket[]>("SELECT table_name FROM datasource_table_catalog WHERE datasource_id=? AND source_type='uploaded'", [id]);
-            for (const table of tables) await tx.executeNative(`DROP TABLE IF EXISTS public.${quoteIdentifier(table.table_name)}`);
+            const [tables] = await tx.query<RowDataPacket[]>("SELECT schema_name, table_name FROM datasource_table_catalog WHERE datasource_id=? AND source_type='uploaded'", [id]);
+            for (const table of tables) await tx.executeNative(`DROP TABLE IF EXISTS ${quoteIdentifier(table.schema_name)}.${quoteIdentifier(table.table_name)}`);
             await tx.execute('DELETE FROM data_source WHERE id=?', [id]);
         });
     }
@@ -185,51 +187,57 @@ export class DataSourceService {
 
         const SAFE_COLUMN_NAME = /^[a-zA-Z_\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]*$/;
         for (const col of columns) {
-            if (!SAFE_COLUMN_NAME.test(col.name)) {
-                throw new BadRequestException(`列名 "${col.name}" 包含非法字符，仅允许字母、数字、下划线和中文`);
+            if (!SAFE_COLUMN_NAME.test(col.name) || Buffer.byteLength(col.name, 'utf8') > 63) {
+                throw new BadRequestException(`列名 "${col.name}" 不合法或超过 63 字节限制，仅允许字母、数字、下划线和中文`);
             }
         }
 
         const tableName = `ut_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const qualifiedTable = `${quoteIdentifier(DATA_SCHEMA)}.${quoteIdentifier(tableName)}`;
 
-        const pgType = (type: string) => {
-            const value = type.toUpperCase();
-            if (value.includes('INT')) return 'BIGINT';
-            if (value.includes('DECIMAL') || value.includes('NUMERIC') || value.includes('DOUBLE') || value.includes('FLOAT')) return 'NUMERIC';
-            if (value.includes('DATE') || value.includes('TIME')) return 'TIMESTAMPTZ';
-            if (value.includes('BOOL')) return 'BOOLEAN';
+        const pgType = (type: string): ImportColumnType => {
+            const value = type.trim().toUpperCase();
+            if (value === 'BIGINT' || value.includes('INT')) return 'BIGINT';
+            if (value === 'NUMERIC' || value.includes('DECIMAL') || value.includes('DOUBLE') || value.includes('FLOAT')) return 'NUMERIC';
+            if (value === 'DATE') return 'DATE';
+            if (value === 'TIMESTAMPTZ' || value.includes('TIME')) return 'TIMESTAMPTZ';
+            if (value === 'BOOLEAN' || value.includes('BOOL')) return 'BOOLEAN';
             return 'TEXT';
         };
-        const colDefs = columns.map((c) => `${quoteIdentifier(c.name)} ${pgType(c.type)}`).join(', ');
-        await connection.execute(`CREATE TABLE ${quoteIdentifier(tableName)} (${colDefs})`);
+        const resolvedColumns: ImportedColumnSummary[] = columns.map((c) => ({
+            name: c.name,
+            originalName: c.originalName ?? c.name,
+            type: pgType(c.type),
+        }));
+        const colDefs = resolvedColumns.map((c) => `${quoteIdentifier(c.name)} ${c.type}`).join(', ');
+        await connection.execute(`CREATE TABLE ${qualifiedTable} (${colDefs})`);
 
-        const batchSize = Math.max(1, Math.floor(60000 / columns.length));
+        const batchSize = Math.max(1, Math.floor(60000 / resolvedColumns.length));
         for (let i = 0; i < rows.length; i += batchSize) {
             const batch = rows.slice(i, i + batchSize);
-            const placeholders = batch.map(() => `(${columns.map(() => '?').join(', ')})`).join(', ');
-            const values = batch.flatMap((row) => columns.map((c) => row[c.name] ?? null));
-            await connection.execute(`INSERT INTO ${quoteIdentifier(tableName)} (${columns.map((c) => quoteIdentifier(c.name)).join(', ')}) VALUES ${placeholders}`, values);
+            const placeholders = batch.map(() => `(${resolvedColumns.map(() => '?').join(', ')})`).join(', ');
+            const values = batch.flatMap((row) => resolvedColumns.map((c) => row[c.name] ?? null));
+            await connection.execute(`INSERT INTO ${qualifiedTable} (${resolvedColumns.map((c) => quoteIdentifier(c.name)).join(', ')}) VALUES ${placeholders}`, values);
         }
 
         const esc = (s: string) => s.replace(/'/g, "''");
-        await connection.executeNative(`COMMENT ON TABLE ${quoteIdentifier(tableName)} IS '${esc(displayName)}'`);
-        for (const col of columns) {
-            const comment = col.originalName ?? col.name;
-            await connection.executeNative(`COMMENT ON COLUMN ${quoteIdentifier(tableName)}.${quoteIdentifier(col.name)} IS '${esc(comment)}'`);
+        await connection.executeNative(`COMMENT ON TABLE ${qualifiedTable} IS '${esc(displayName)}'`);
+        for (const col of resolvedColumns) {
+            await connection.executeNative(`COMMENT ON COLUMN ${qualifiedTable}.${quoteIdentifier(col.name)} IS '${esc(col.originalName)}'`);
         }
 
         const [result] = await connection.execute(
             `INSERT INTO datasource_table_catalog
                 (datasource_id, schema_name, table_name, display_name, description, source_type, is_agent_visible, created_by)
-             VALUES (?, 'public', ?, ?, ?, 'uploaded', TRUE, ?) RETURNING id`,
-            [datasourceId, tableName, displayName, displayName, userId]
+             VALUES (?, ?, ?, ?, ?, 'uploaded', TRUE, ?) RETURNING id`,
+            [datasourceId, DATA_SCHEMA, tableName, displayName, displayName, userId]
         );
-        await this.grantAgentReadAccess(tableName, connection);
+        await this.grantAgentReadAccess(DATA_SCHEMA, tableName, connection);
 
         return {
             id: result.insertId,
             datasource_id: datasourceId,
-            schema_name: 'public',
+            schema_name: DATA_SCHEMA,
             table_name: tableName,
             display_name: displayName,
             description: displayName,
@@ -237,16 +245,17 @@ export class DataSourceService {
             is_agent_visible: true,
             created_by: userId,
             created_at: new Date().toISOString(),
+            columns: resolvedColumns,
         };
     }
 
-    private async grantAgentReadAccess(tableName: string, connection: TransactionConnection): Promise<void> {
-        const role = process.env.AGENT_DB_USER;
+    private async grantAgentReadAccess(schemaName: string, tableName: string, connection: TransactionConnection): Promise<void> {
+        const role = process.env.AGENT_DB_USER?.trim();
         if (!role) return;
-        if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(role) || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tableName)) {
-            throw new Error('只读角色或数据表名称不合法');
+        if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(role) || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName) || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tableName)) {
+            throw new Error('只读角色、Schema 或数据表名称不合法');
         }
-        await connection.execute(`GRANT SELECT ON TABLE public.${quoteIdentifier(tableName)} TO ${quoteIdentifier(role)}`);
+        await connection.execute(`GRANT SELECT ON TABLE ${quoteIdentifier(schemaName)}.${quoteIdentifier(tableName)} TO ${quoteIdentifier(role)}`);
     }
 
     async listTables(datasourceId: number, userId: number): Promise<DataSourceTable[]> {
@@ -273,7 +282,7 @@ export class DataSourceService {
             );
             if (!sources.length) throw new ForbiddenException('无权访问此数据源');
             const [rows] = await tx.query<RowDataPacket[]>(
-                `SELECT t.table_name,t.created_by,t.source_type,d.created_by AS ds_creator_id
+                `SELECT t.schema_name,t.table_name,t.created_by,t.source_type,d.created_by AS ds_creator_id
                 FROM datasource_table_catalog t JOIN data_source d ON d.id=t.datasource_id WHERE t.id=? AND t.datasource_id=? FOR UPDATE OF t`,
                 [tableId, datasourceId]
             );
@@ -281,8 +290,8 @@ export class DataSourceService {
             const row = rows[0];
             if (row.source_type !== 'uploaded') throw new ForbiddenException('仅用户上传表可以删除');
             if (row.created_by !== userId && row.ds_creator_id !== userId) throw new ForbiddenException('仅数据源创建者或表上传人可删除');
-            await tx.executeNative(`DROP TABLE IF EXISTS public.${quoteIdentifier(row.table_name)}`);
-            await tx.execute("DELETE FROM datasource_column_policy WHERE datasource_id=? AND schema_name='public' AND table_name=?", [datasourceId, row.table_name]);
+            await tx.executeNative(`DROP TABLE IF EXISTS ${quoteIdentifier(row.schema_name)}.${quoteIdentifier(row.table_name)}`);
+            await tx.execute('DELETE FROM datasource_column_policy WHERE datasource_id=? AND schema_name=? AND table_name=?', [datasourceId, row.schema_name, row.table_name]);
             await tx.execute('DELETE FROM datasource_table_catalog WHERE id=? AND datasource_id=?', [tableId, datasourceId]);
             await tx.execute('DELETE FROM datasource_suggestions WHERE datasource_id=?', [datasourceId]);
         });

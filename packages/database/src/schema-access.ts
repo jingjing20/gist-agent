@@ -1,4 +1,4 @@
-import { resolveCatalogDatasourceId, type CatalogQueryable } from './index';
+import { DATA_SCHEMA, resolveCatalogDatasourceId, type CatalogQueryable } from './index';
 
 export interface AgentColumnPolicy {
     tableName: string;
@@ -23,8 +23,8 @@ export async function queryDatasourceColumnPolicies(db: CatalogQueryable, dataso
     const rows = await db.query(
         `SELECT p.table_name,p.column_name,p.agent_access,p.mask_type FROM datasource_column_policy p
         JOIN datasource_table_catalog t ON t.datasource_id=p.datasource_id AND t.schema_name=p.schema_name AND t.table_name=p.table_name
-        WHERE p.datasource_id=? AND p.schema_name=current_schema() AND t.is_agent_visible=TRUE`,
-        [datasourceId]
+        WHERE p.datasource_id=? AND p.schema_name=? AND t.is_agent_visible=TRUE`,
+        [datasourceId, DATA_SCHEMA]
     );
     return rows.map((row) => ({ tableName: row.table_name, columnName: row.column_name, access: row.agent_access, maskType: row.mask_type }));
 }

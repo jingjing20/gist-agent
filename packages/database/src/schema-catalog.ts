@@ -1,5 +1,5 @@
 import type { SchemaCatalogSummaryV1, SchemaDetailV1 } from '@gist/contracts';
-import { getAgentVisibleCatalogTables, resolveCatalogDatasourceId, type CatalogQueryable, type QueryRow, type TableSourceType } from './index';
+import { DATA_SCHEMA, getAgentVisibleCatalogTables, resolveCatalogDatasourceId, type CatalogQueryable, type QueryRow, type TableSourceType } from './index';
 import { assertDatasourceAccess, queryDatasourceColumnPolicies, type AgentColumnPolicy } from './schema-access';
 
 export interface StructuredSchemaField {
@@ -57,11 +57,11 @@ export class SchemaCatalogService {
                 c.data_type AS "COLUMN_TYPE",
                 COALESCE(col_description((quote_ident(c.table_schema)||'.'||quote_ident(c.table_name))::regclass, c.ordinal_position), '') AS "COLUMN_COMMENT"
             FROM information_schema.columns c
-            WHERE c.table_schema = current_schema()
+            WHERE c.table_schema = ?
               AND c.table_name IN (${placeholders})
             ORDER BY c.table_name, c.ordinal_position
         `;
-        return this.db.query<RawSchemaRow[]>(sql, allowedTables);
+        return this.db.query<RawSchemaRow[]>(sql, [DATA_SCHEMA, ...allowedTables]);
     }
 
     async getStructuredSchema(datasourceId: number | null, userId: number, tableNames?: string[]): Promise<StructuredSchemaTable[]> {
@@ -126,7 +126,7 @@ export class SchemaCatalogService {
         if (!table) return null;
         return {
             datasourceId: resolvedId,
-            schema: 'public',
+            schema: DATA_SCHEMA,
             table: table.tableName,
             columns: table.fields.map((field) => ({
                 name: field.name,

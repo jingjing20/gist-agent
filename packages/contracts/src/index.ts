@@ -282,3 +282,4 @@ export interface ConversationEventEmitter {
 }
 export * from './memory';
 export * from './schema-enrichment';
+export * from './column-policy';

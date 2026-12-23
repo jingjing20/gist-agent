@@ -40,7 +40,10 @@
             <ul class="field-list">
                 <li v-for="field in selectedTable.fields" :key="field.name" class="field-item">
                     <span class="field-name" :title="field.comment">{{ field.name }}</span>
-                    <span class="field-type">({{ field.type }})</span>
+                    <span class="field-meta">
+                        <span v-if="field.masked" class="field-masked-badge">脱敏</span>
+                        <span class="field-type">({{ field.type }})</span>
+                    </span>
                 </li>
             </ul>
         </div>
@@ -299,6 +302,22 @@ onMounted(() => {
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 160px;
+}
+
+.field-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.field-masked-badge {
+    font-size: 10px;
+    line-height: 1;
+    padding: 2px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--da-border);
+    color: var(--da-text-muted);
 }
 
 .field-type {

@@ -37,13 +37,13 @@ flowchart LR
 
 ## 3. 数据库架构与模块写入归属
 
-### 3.1 单物理库下的双连接池与逻辑数据源
+### 3.1 双 Schema 物理隔离与双连接池
 
-当前所有平台元数据表与用户上传产生的物理分析表（命名形如 `ut_<timestamp>_<random>`）均存放在同一 PostgreSQL 实例的 `public` Schema 中。`data_source` 是**逻辑表目录与权限边界**，并非独立数据库连接。
+平台 23 张元数据表位于 `public` Schema，所有用户上传产生的物理分析表（命名形如 `ut_<timestamp>_<random>`）统一位于专用 `gist_data` Schema 中，实现平台表与业务数据表的物理隔离。`data_source` 是**逻辑表目录与权限边界**，并非独立数据库连接。
 
 `DatabaseClient` 维护两套物理隔离的连接池：
-- **平台读写池（`DB_USER`）**：供 API 与 Worker 读写 23 张平台表，以及导入/删除用户上传表。
-- **Agent 只读池（`AGENT_DB_USER`）**：专供 `SqlExecutor` 执行模型生成的查询。每次查询强制开启 `BEGIN READ ONLY` 事务、设置会话级 `SET LOCAL statement_timeout = '15000ms'`，并在 `AbortSignal` 触发时通过 `pg_cancel_backend(pid)` 中断底层查询，结束后无条件 `ROLLBACK`。生产环境强制要求配置独立的最小权限 `AGENT_DB_USER`（详见 [ADR-001](../decisions/001-sql-ast-and-readonly-isolation.md)）。
+- **平台读写池（`DB_USER`）**：供 API 与 Worker 读写 `public` 下的 23 张平台表，以及在 `gist_data` 中导入/删除用户上传表。
+- **Agent 只读池（`AGENT_DB_USER`）**：专供 `SqlExecutor` 执行模型生成的查询。`AGENT_DB_USER` 在数据库层不具备 `public` Schema 权限，仅对 `gist_data` 登记表拥有 `SELECT` 权限；每次查询强制开启 `BEGIN READ ONLY` 事务、设置 `SET LOCAL statement_timeout = '15000ms'` 与 `SET LOCAL search_path = gist_data`，并在 `AbortSignal` 触发时通过 `pg_cancel_backend(pid)` 中断底层查询，结束后无条件 `ROLLBACK`。生产环境强制要求配置独立的最小权限 `AGENT_DB_USER`（详见 [ADR-001](../decisions/001-sql-ast-and-readonly-isolation.md)）。
 
 ### 3.2 平台表写入职责边界
 
@@ -53,7 +53,7 @@ flowchart LR
 | --- | --- | --- |
 | `app_user`、`password_reset_token` | `api/auth`、`api/user` | 用户身份、密码哈希与 15 分钟一次性重置令牌摘要 |
 | `data_source`、`datasource_table_catalog`、`datasource_permission` | `api/datasource`、`init-db` | 数据源元数据、可见物理表白名单注册与用户共享授权（同时执行物理 `CREATE/DROP TABLE` 与 `COMMENT ON`） |
-| `datasource_column_policy` | `api/datasource`（删表清理） | 列级 `allow / mask / deny` 访问与脱敏策略（注：当前仅有读校验与删表级联清理，管理写接口尚未开放，见 Roadmap R3） |
+| `datasource_column_policy` | `api/datasource`（`ColumnPolicyService` 与删表清理） | 数据源创建者维护的列级 `allow / mask / deny` 访问与脱敏策略（稀疏存储，`allow` 删除策略行） |
 | `datasource_suggestions` | `api/datasource`（`SuggestionService`） | 按 `(datasource_id, user_id)` 缓存带 Schema Hash 校验的首页推荐问题 |
 | `conversation` | `api/conversation`、`api/chat` | 会话创建/删除；首次发消息时由 `createTurn` 同事务自动更新默认标题与绑定数据源 |
 | `message` | `api/chat`（建空行）、`worker/chat`（更新快照） | 用户提问与助手回答消息；Worker 在工具边界 `checkpoint` 与终态 `finalize` 写入 `blocks / content / llm_messages` |
@@ -109,11 +109,11 @@ Worker 内部严禁模型直接操作数据库或自由拼装前端图表数据�
 1. **上下文预算装配（`assembleContext`）**：在模型窗口上限内扣除响应预留与 10% 安全余量，按固定优先级（系统规则与当前问题 > 本轮状态与口径快照 > 最新工具调用批次 > 历史工具批次 > 最近 4 轮已完成问答 > 目录摘要）确定性裁剪，保证 `assistant.tool_calls` 与 `tool` 结果成对出现，绝不截断半截工具帧。
 2. **数据与指令隔离**：表目录、查询返回行、历史口径与分析状态全部包裹在显式的不可信数据声明（如 `<untrusted-analysis-data>`、`untrustedDataNotice`）中注入，防止表中脏文本触发提示词注入。
 3. **五层 SQL 安全防线**：
-   - 目录白名单：仅 `datasource_table_catalog.is_agent_visible = TRUE` 且当前用户有权访问的表可被解析。
-   - AST 白名单（`node-sql-parser`）：仅放行单条 `SELECT`，递归拦截 `INSERT/UPDATE/DELETE`、`SELECT INTO`、`FOR UPDATE`、跨 Schema 引用及 `pg_read_file / dblink / set_config` 等危险函数。
+   - 目录白名单：仅 `datasource_table_catalog`（`schema_name = 'gist_data' AND is_agent_visible = TRUE`）且当前用户有权访问的表可被解析。
+   - AST 白名单（`node-sql-parser`）：仅放行单条 `SELECT`，递归拦截 `INSERT/UPDATE/DELETE`、`SELECT INTO`、`FOR UPDATE`、`gist_data` 之外的跨 Schema 引用（含 `public.*`）及 `pg_read_file / dblink / set_config` 等危险函数。
    - 列级访问与脱敏策略：拦截 `deny` 字段与含受限表时的 `SELECT *`；`mask` 字段禁止用于 `WHERE / GROUP BY / ORDER BY / JOIN` 或表达式推导，仅允许原样查出后在内存脱敏（`redact / last4 / hash`）。
-   - 外层硬限行：统一改写包裹 `SELECT * FROM (...) AS "__gist_result" LIMIT 1000`。
-   - 物理只读会话：`AGENT_DB_USER` + `BEGIN READ ONLY` + `15s statement_timeout`。
+   - 外层硬限行探测：统一改写包裹 `SELECT * FROM (...) AS "__gist_result" LIMIT 1001`，返回超过 1000 行时截断为 1000 行并标记 `isLimited = true`。
+   - 物理只读会话：`AGENT_DB_USER` + `BEGIN READ ONLY` + `SET LOCAL search_path = gist_data` + `15s statement_timeout`。
 4. **证据门槛与反幻觉约束**：模型只能收到最多 16,000 字符的行预览，全量结果存入 `query_artifact`；`generate_chart` 只接受 `queryArtifactId` 与轴字段名，由服务端校验字段存在性与数值类型，且当结果被截断（`isLimited`）或存在阻断性质量问题时直接拒绝出图。
 
 ## 6. 现存架构债务摘要（待治理）

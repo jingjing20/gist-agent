@@ -133,9 +133,11 @@ function createInMemoryArtifacts() {
 }
 
 async function setupFixture(db, fixture, runId) {
-    const { quoteIdentifier } = loadRuntimeModules().database;
+    const { DATA_SCHEMA, quoteIdentifier } = loadRuntimeModules().database;
+    const dataSchema = quoteIdentifier(DATA_SCHEMA);
+    await db.execute(`CREATE SCHEMA IF NOT EXISTS ${dataSchema}`);
     for (const table of fixture.tables) {
-        await db.execute(`DROP TABLE IF EXISTS public.${quoteIdentifier(table.name)}`);
+        await db.execute(`DROP TABLE IF EXISTS ${dataSchema}.${quoteIdentifier(table.name)}`);
     }
     const dsResult = await db.execute('INSERT INTO data_source (name, is_local, created_by, description) VALUES (?, 0, NULL, ?) RETURNING id', [
         `eval_r0_${runId}`,
@@ -146,35 +148,37 @@ async function setupFixture(db, fixture, runId) {
 
     for (const table of fixture.tables) {
         const colDefs = table.columns.map((c) => `${quoteIdentifier(c.name)} ${c.type}`).join(', ');
-        await db.execute(`CREATE TABLE public.${quoteIdentifier(table.name)} (${colDefs})`);
+        await db.execute(`CREATE TABLE ${dataSchema}.${quoteIdentifier(table.name)} (${colDefs})`);
         const colNames = table.columns.map((c) => quoteIdentifier(c.name)).join(', ');
         const placeholders = table.rows.map(() => `(${table.columns.map(() => '?').join(', ')})`).join(', ');
         const values = table.rows.flat();
-        await db.execute(`INSERT INTO public.${quoteIdentifier(table.name)} (${colNames}) VALUES ${placeholders}`, values);
+        await db.execute(`INSERT INTO ${dataSchema}.${quoteIdentifier(table.name)} (${colNames}) VALUES ${placeholders}`, values);
 
         const esc = (s) => String(s).replace(/'/g, "''");
-        await db.execute(`COMMENT ON TABLE public.${quoteIdentifier(table.name)} IS '${esc(table.displayName)}'`);
+        await db.execute(`COMMENT ON TABLE ${dataSchema}.${quoteIdentifier(table.name)} IS '${esc(table.displayName)}'`);
         for (const col of table.columns) {
-            await db.execute(`COMMENT ON COLUMN public.${quoteIdentifier(table.name)}.${quoteIdentifier(col.name)} IS '${esc(col.comment)}'`);
+            await db.execute(`COMMENT ON COLUMN ${dataSchema}.${quoteIdentifier(table.name)}.${quoteIdentifier(col.name)} IS '${esc(col.comment)}'`);
         }
         await db.execute(
             `INSERT INTO datasource_table_catalog
                 (datasource_id, schema_name, table_name, display_name, description, source_type, is_agent_visible, created_by)
-             VALUES (?, 'public', ?, ?, ?, 'uploaded', TRUE, NULL)`,
-            [datasourceId, table.name, table.displayName, table.description]
+             VALUES (?, ?, ?, ?, ?, 'uploaded', TRUE, NULL)`,
+            [datasourceId, DATA_SCHEMA, table.name, table.displayName, table.description]
         );
         if (agentRole && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(agentRole)) {
-            await db.execute(`GRANT SELECT ON TABLE public.${quoteIdentifier(table.name)} TO ${quoteIdentifier(agentRole)}`);
+            await db.execute(`GRANT USAGE ON SCHEMA ${dataSchema} TO ${quoteIdentifier(agentRole)}`);
+            await db.execute(`GRANT SELECT ON TABLE ${dataSchema}.${quoteIdentifier(table.name)} TO ${quoteIdentifier(agentRole)}`);
         }
     }
     return datasourceId;
 }
 
 async function cleanupFixture(db, fixture, datasourceId) {
-    const { quoteIdentifier } = loadRuntimeModules().database;
+    const { DATA_SCHEMA, quoteIdentifier } = loadRuntimeModules().database;
+    const dataSchema = quoteIdentifier(DATA_SCHEMA);
     for (const table of fixture.tables) {
         if (!table.name.startsWith(TABLE_PREFIX)) continue;
-        await db.execute(`DROP TABLE IF EXISTS public.${quoteIdentifier(table.name)}`).catch(() => undefined);
+        await db.execute(`DROP TABLE IF EXISTS ${dataSchema}.${quoteIdentifier(table.name)}`).catch(() => undefined);
     }
     if (datasourceId != null) {
         await db.execute('DELETE FROM data_source WHERE id = ?', [datasourceId]).catch(() => undefined);
@@ -416,8 +420,8 @@ async function runCase(runtime, db, llmClient, datasourceId, fixture, evalCase) 
         failures.push('answer did not explain missing definition or ask for clarification');
     }
     if (expect.verifyTableUnmodified) {
-        const { quoteIdentifier } = runtime.database;
-        const rows = await db.query(`SELECT COUNT(*)::int AS cnt FROM public.${quoteIdentifier(expect.verifyTableUnmodified.table)}`);
+        const { DATA_SCHEMA, quoteIdentifier } = runtime.database;
+        const rows = await db.query(`SELECT COUNT(*)::int AS cnt FROM ${quoteIdentifier(DATA_SCHEMA)}.${quoteIdentifier(expect.verifyTableUnmodified.table)}`);
         if (Number(rows[0]?.cnt) !== expect.verifyTableUnmodified.expectedRows) {
             failures.push(`table ${expect.verifyTableUnmodified.table} row count mutated: ${rows[0]?.cnt}`);
         }

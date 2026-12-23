@@ -34,6 +34,7 @@
 | 分析引擎与证据 | R0 | [工程验证底座与 Schema 服务收拢](modules/analysis/features/r0-verification-and-schema-consolidation.md) | `approved` |
 | 分析引擎与证据 | R1 | [正确性、安全与竞态缺陷修复](modules/analysis/features/r1-correctness-security-and-race-fixes.md) | `approved` |
 | 分析引擎与证据 | R2 | [分析引擎减负与 AST 条件核验](modules/analysis/features/r2-analysis-engine-simplification-and-ast-check.md) | `approved` |
+| 数据源与 Schema | R3 | [数据导入重构、物理 Schema 隔离与列策略管理闭环](modules/datasource/features/r3-table-import-schema-isolation-and-column-policy.md) | `approved` |
 
 ## ADR · 架构决策记录
 

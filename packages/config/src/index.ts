@@ -38,16 +38,33 @@ export function databaseConfig(): DatabaseConfig {
     };
 }
 
+let warnedSharedAgentDb = false;
+
 /** Dedicated least-privilege connection used only for Agent-authored queries. */
 export function agentDatabaseConfig(): DatabaseConfig {
     const base = databaseConfig();
-    if (process.env.NODE_ENV === 'production' && (!process.env.AGENT_DB_USER || !process.env.AGENT_DB_PASSWORD)) {
+    const agentUser = process.env.AGENT_DB_USER?.trim();
+    const agentPassword = process.env.AGENT_DB_PASSWORD;
+    const hasUser = Boolean(agentUser);
+    const hasPassword = Boolean(agentPassword);
+
+    if (hasUser !== hasPassword) {
+        throw new Error('AGENT_DB_USER 和 AGENT_DB_PASSWORD 必须同时配置');
+    }
+    if (agentUser && agentUser === base.user) {
+        throw new Error('AGENT_DB_USER 不能与 DB_USER 相同，必须使用独立最小权限只读账号');
+    }
+    if (process.env.NODE_ENV === 'production' && !agentUser) {
         throw new Error('生产环境必须配置 AGENT_DB_USER 和 AGENT_DB_PASSWORD，禁止 Agent 复用应用数据库账号');
+    }
+    if (!agentUser && !warnedSharedAgentDb) {
+        warnedSharedAgentDb = true;
+        console.warn('AGENT_DB_USER/AGENT_DB_PASSWORD 未配置：开发环境临时复用主库连接，仅靠只读事务与 search_path=gist_data 兜底；建议配置独立只读账号');
     }
     return {
         ...base,
-        user: process.env.AGENT_DB_USER || base.user,
-        password: process.env.AGENT_DB_PASSWORD || base.password,
+        user: agentUser || base.user,
+        password: agentPassword || base.password,
         max: numberEnv('AGENT_DB_POOL_MAX', 4),
     };
 }

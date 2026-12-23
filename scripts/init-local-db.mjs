@@ -57,6 +57,10 @@ try {
     await db.query(`GRANT USAGE, CREATE ON SCHEMA public TO "${appUser}"`);
     await db.query(`GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO "${appUser}"`);
     await db.query(`GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO "${appUser}"`);
+    await db.query(`ALTER SCHEMA gist_data OWNER TO "${appUser}"`);
+    await db.query(`GRANT USAGE, CREATE ON SCHEMA gist_data TO "${appUser}"`);
+    await db.query(`GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA gist_data TO "${appUser}"`);
+    await db.query(`GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA gist_data TO "${appUser}"`);
 } finally {
     await db.end();
 }

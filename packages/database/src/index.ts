@@ -1,4 +1,4 @@
-import { assertCurrentSchema } from './schema';
+import { assertCurrentSchema, DATA_SCHEMA } from './schema';
 import { agentDatabaseConfig, databaseConfig, type DatabaseConfig } from '@gist/config';
 import { Pool, type PoolClient, type QueryResult } from 'pg';
 
@@ -53,9 +53,9 @@ export async function getAgentVisibleCatalogTables(db: CatalogQueryable, datasou
         `SELECT id, datasource_id, schema_name, table_name, display_name, description,
             source_type, is_agent_visible, created_by, created_at
        FROM datasource_table_catalog
-      WHERE datasource_id = ? AND schema_name = current_schema() AND is_agent_visible = TRUE
+      WHERE datasource_id = ? AND schema_name = ? AND is_agent_visible = TRUE
       ORDER BY id`,
-        [resolvedId]
+        [resolvedId, DATA_SCHEMA]
     );
 }
 
@@ -107,6 +107,7 @@ export class DatabaseClient {
         try {
             await client.query('BEGIN READ ONLY');
             await client.query(`SET LOCAL statement_timeout = '${timeoutMs}ms'`);
+            await client.query(`SET LOCAL search_path = ${quoteIdentifier(DATA_SCHEMA)}`);
             backendPid = Number((await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
             if (options.signal?.aborted) cancel();
             return (await client.query(params.length ? normalizeSql(sql) : sql, params)).rows as T;
@@ -142,6 +143,7 @@ export class DatabaseClient {
         try {
             await client.query('BEGIN READ ONLY');
             await client.query(`SET LOCAL statement_timeout = '${timeoutMs}ms'`);
+            await client.query(`SET LOCAL search_path = ${quoteIdentifier(DATA_SCHEMA)}`);
             backendPid = Number((await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
             if (options.signal?.aborted) cancel();
             const result = await client.query(params.length ? normalizeSql(sql) : sql, params);

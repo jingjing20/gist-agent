@@ -80,7 +80,7 @@ test('validate rejects forbidden PostgreSQL functions', () => {
     }
 });
 
-test('validate enforces table whitelist, blocks non-public schemas, and permits CTE names', () => {
+test('validate enforces table whitelist, isolates gist_data schema, and permits CTE names', () => {
     const { executor } = createExecutor();
 
     assert.throws(
@@ -88,9 +88,20 @@ test('validate enforces table whitelist, blocks non-public schemas, and permits 
         (error) => error.code === 'SQL_SECURITY_REJECTED'
     );
     assert.throws(
+        () => executor.validate('SELECT id FROM public.app_user', ['orders'], []),
+        (error) => error.code === 'SQL_SECURITY_REJECTED'
+    );
+    assert.throws(
+        () => executor.validate('SELECT order_id FROM public.orders', ['orders'], []),
+        (error) => error.code === 'SQL_SECURITY_REJECTED'
+    );
+    assert.throws(
         () => executor.validate('SELECT tablename FROM pg_catalog.pg_tables', ['orders'], []),
         (error) => error.code === 'SQL_SECURITY_REJECTED'
     );
+
+    const explicitDataSchema = executor.validate('SELECT order_id, amount FROM gist_data.orders', ['orders'], []);
+    assert.ok(explicitDataSchema.astResult);
 
     const valid = executor.validate(
         'WITH daily AS (SELECT order_id, amount FROM orders) SELECT COUNT(*) AS cnt FROM daily',

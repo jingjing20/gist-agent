@@ -21,10 +21,12 @@
                             <TableCell>{{ table.creator_name || '—' }}</TableCell>
                             <TableCell class="text-right"
                                 ><Button v-if="modelValue && canEdit(modelValue, table)" variant="outline" size="sm" @click="enhancing = table">字段注释增强</Button
+                                ><Button v-if="modelValue && canManagePolicies(modelValue)" variant="outline" size="sm" class="ml-1" @click="policyTable = table">访问策略</Button
                                 ><Button
                                     v-if="modelValue && !modelValue.is_local && canDelete(modelValue, table)"
                                     variant="ghost"
                                     size="sm"
+                                    class="ml-1"
                                     @click="emit('delete-table', modelValue.id, table.id)"
                                     >删除</Button
                                 ></TableCell
@@ -36,11 +38,13 @@
         </DialogContent>
     </Dialog>
     <SchemaEnrichmentModal :table="enhancing" @close="enhancing = null" />
+    <ColumnPolicyModal :table="policyTable" @close="policyTable = null" />
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue';
 import SchemaEnrichmentModal from './SchemaEnrichmentModal.vue';
+import ColumnPolicyModal from './ColumnPolicyModal.vue';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -55,7 +59,9 @@ defineProps<{
 
 const authStore = useAuthStore();
 const enhancing = ref<DataSourceTable | null>(null);
+const policyTable = ref<DataSourceTable | null>(null);
 const canEdit = (ds: DataSource, t: DataSourceTable) => !!authStore.user?.id && (ds.created_by === authStore.user.id || t.created_by === authStore.user.id);
+const canManagePolicies = (ds: DataSource) => !!authStore.user?.id && !ds.is_local && ds.created_by === authStore.user.id;
 
 const canDelete = (ds: DataSource, t: DataSourceTable) => {
     const uid = authStore.user?.id;

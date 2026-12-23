@@ -1,6 +1,6 @@
 import { Controller, Get, Module, Param, Query, BadRequestException, NotFoundException, ConflictException } from '@nestjs/common';
 import { createHash } from 'crypto';
-import { getAgentVisibleCatalogTables } from '@gist/database';
+import { getAgentVisibleCatalogTables, queryDatasourceColumnPolicies } from '@gist/database';
 import { DatabaseService } from '../database/database.service';
 import { CurrentUser } from '../auth/user.decorator';
 import type { User } from '../auth/auth.service';
@@ -35,16 +35,9 @@ export class AnalysisArtifactController {
         if (!rows.length) throw new NotFoundException('证据不存在、已过期或无权访问');
         const row = rows[0];
         const tables = (await getAgentVisibleCatalogTables(this.db, Number(row.datasource_id))).map((t) => t.table_name).sort();
-        const policies = (
-            await this.db.query<any[]>(
-                `SELECT p.table_name,p.column_name,p.agent_access,p.mask_type FROM datasource_column_policy p
-            JOIN datasource_table_catalog t ON t.datasource_id=p.datasource_id AND t.schema_name=p.schema_name AND t.table_name=p.table_name
-            WHERE p.datasource_id=? AND p.schema_name=current_schema() AND t.is_agent_visible=TRUE`,
-                [row.datasource_id]
-            )
-        )
-            .map((p) => ({ tableName: p.table_name, columnName: p.column_name, access: p.agent_access, maskType: p.mask_type }))
-            .sort((a, b) => `${a.tableName}.${a.columnName}`.localeCompare(`${b.tableName}.${b.columnName}`));
+        const policies = (await queryDatasourceColumnPolicies(this.db, Number(row.datasource_id))).sort((a, b) =>
+            `${a.tableName}.${a.columnName}`.localeCompare(`${b.tableName}.${b.columnName}`)
+        );
         const fingerprint = createHash('sha256')
             .update(JSON.stringify(stable({ tables, policies })))
             .digest('hex');

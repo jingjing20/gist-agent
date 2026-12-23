@@ -1,7 +1,32 @@
-import { DatabaseClient, applyCurrentSchema } from '@gist/database';
+import { DATA_SCHEMA, DatabaseClient, applyCurrentSchema, quoteIdentifier } from '@gist/database';
 const reset = process.argv.includes('--reset-analysis');
 if (process.argv.slice(2).some((arg) => arg !== '--reset-analysis')) throw new Error('Only --reset-analysis is supported');
 const db = new DatabaseClient();
+const PLATFORM_TABLES = new Set([
+    'app_user',
+    'data_source',
+    'datasource_table_catalog',
+    'datasource_permission',
+    'datasource_suggestions',
+    'password_reset_token',
+    'conversation',
+    'message',
+    'generation',
+    'outbox_event',
+    'generation_attempt',
+    'generation_event',
+    'conversation_turn',
+    'query_artifact',
+    'chart_artifact',
+    'datasource_column_policy',
+    'generation_metric',
+    'generation_trace_span',
+    'analysis_state',
+    'analysis_state_draft',
+    'datasource_memory',
+    'datasource_memory_revision',
+    'datasource_memory_candidate',
+]);
 // Explicit scope: business source tables, accounts and access policy are never dropped.
 const analysisTables = [
     'analysis_state_draft',
@@ -54,6 +79,46 @@ try {
             await tx.query(`ALTER TABLE IF EXISTS public.query_artifact ADD COLUMN IF NOT EXISTS result_quality JSONB, ADD COLUMN IF NOT EXISTS analysis_context JSONB`);
         }
         await applyCurrentSchema(tx);
+        await tx.executeNative(`ALTER TABLE public.datasource_table_catalog ALTER COLUMN schema_name SET DEFAULT '${DATA_SCHEMA}'`);
+        await tx.executeNative(`ALTER TABLE public.datasource_column_policy ALTER COLUMN schema_name SET DEFAULT '${DATA_SCHEMA}'`);
+
+        const migratedTables = [];
+        const [legacyCatalogTables] = await tx.query(`SELECT DISTINCT table_name FROM datasource_table_catalog WHERE schema_name = 'public' ORDER BY table_name`);
+        for (const row of legacyCatalogTables) {
+            const tableName = String(row.table_name);
+            if (PLATFORM_TABLES.has(tableName)) {
+                throw new Error(`平台表 ${tableName} 不应登记在 datasource_table_catalog 中，迁移中止`);
+            }
+            const [existence] = await tx.query(
+                `SELECT to_regclass(format('public.%I', ?::text)) AS in_public, to_regclass(format('%I.%I', ?::text, ?::text)) AS in_data`,
+                [tableName, DATA_SCHEMA, tableName]
+            );
+            const inPublic = Boolean(existence[0]?.in_public);
+            const inData = Boolean(existence[0]?.in_data);
+            if (inPublic && inData) {
+                throw new Error(`数据表 ${tableName} 同时存在于 public 与 ${DATA_SCHEMA}，请人工处理同名冲突后重试迁移`);
+            }
+            if (inPublic) {
+                await tx.executeNative(`ALTER TABLE public.${quoteIdentifier(tableName)} SET SCHEMA ${quoteIdentifier(DATA_SCHEMA)}`);
+            }
+            await tx.execute(`UPDATE datasource_table_catalog SET schema_name = ? WHERE schema_name = 'public' AND table_name = ?`, [DATA_SCHEMA, tableName]);
+            await tx.execute(`UPDATE datasource_column_policy SET schema_name = ? WHERE schema_name = 'public' AND table_name = ?`, [DATA_SCHEMA, tableName]);
+            migratedTables.push(tableName);
+        }
+
+        const agentRole = process.env.AGENT_DB_USER?.trim();
+        if (migratedTables.length > 0 && agentRole && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(agentRole)) {
+            const [roleExists] = await tx.query('SELECT 1 FROM pg_roles WHERE rolname = ?', [agentRole]);
+            if (roleExists.length) {
+                await tx.executeNative(`GRANT USAGE ON SCHEMA ${quoteIdentifier(DATA_SCHEMA)} TO ${quoteIdentifier(agentRole)}`);
+                for (const tableName of migratedTables) {
+                    const [inData] = await tx.query(`SELECT to_regclass(format('%I.%I', ?::text, ?::text)) AS reg`, [DATA_SCHEMA, tableName]);
+                    if (inData[0]?.reg) {
+                        await tx.executeNative(`GRANT SELECT ON TABLE ${quoteIdentifier(DATA_SCHEMA)}.${quoteIdentifier(tableName)} TO ${quoteIdentifier(agentRole)}`);
+                    }
+                }
+            }
+        }
         const [tables] = await tx.query("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename");
         const names = new Set(tables.map((row) => row.tablename));
         const [columns] = await tx.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='query_artifact'");
@@ -79,6 +144,7 @@ try {
                 if (names.has(removed)) throw new Error(`Retired schema found: ${removed}; use --reset-analysis to discard old test conversations`);
             }
         }
+        console.log(JSON.stringify({ migratedDataSchemaTables: migratedTables }));
     });
     console.log(JSON.stringify({ status: 'committed', resetAnalysis: reset, message: 'Current schema applied; accounts and business source tables preserved' }));
 } catch (error) {

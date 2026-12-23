@@ -4,7 +4,7 @@ import { SchemaService } from '../../database/schema.service';
 import { QueryRow as RowDataPacket } from '../../database/database.service';
 import { Parser } from 'node-sql-parser';
 import type { ArtifactColumnV1 } from '@gist/contracts';
-import type { DetailedQueryResult, QueryFieldMetadata } from '@gist/database';
+import { DATA_SCHEMA, type DetailedQueryResult, type QueryFieldMetadata } from '@gist/database';
 import { GenerationExecutionError } from '../generation-errors';
 import { createHash } from 'crypto';
 import type { AgentColumnPolicy } from '../../database/schema.service';
@@ -321,7 +321,7 @@ export class SqlExecutor {
             if (from.table) {
                 const schema = String(from.db || '');
                 const name = String(from.table);
-                if (schema && schema !== 'public') throw new GenerationExecutionError('SQL_SECURITY_REJECTED', '禁止访问其他 schema');
+                if (schema && schema.toLowerCase() !== DATA_SCHEMA) throw new GenerationExecutionError('SQL_SECURITY_REJECTED', '禁止访问其他 schema');
                 if (!(!schema && ctes.has(name)) && !allowed.has(name)) throw new GenerationExecutionError('SQL_SECURITY_REJECTED', `表 [${name}] 不在当前数据源的允许范围内`);
             } else if (!from.expr) throw new GenerationExecutionError('SQL_SECURITY_REJECTED', '无法确认数据表来源');
         }
